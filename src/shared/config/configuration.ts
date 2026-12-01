@@ -63,11 +63,11 @@ export interface AppConfig {
    * File 12 Part 54 / `DEC-003`: `provider` picks the OTP sender `identity-auth`
    * binds (SMS Misr is OTP-only; notification SMS stays on the logging
    * sender). `logging` (the default outside production) prints the code
-   * instead of sending it; production boot requires `smsmisr` with
-   * `environment: 'live'` plus credentials (`env.validation.ts`).
+   * instead of sending it. Production requires SMS Misr live or configured BeOn.
    */
   sms: {
-    provider: 'logging' | 'smsmisr';
+    provider: 'logging' | 'smsmisr' | 'beon';
+    beon: { token: string | null };
     smsMisr: {
       username: string | null;
       password: string | null;
@@ -126,7 +126,8 @@ export default (): AppConfig => ({
     privateKey: process.env.FIREBASE_PRIVATE_KEY ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n') : null,
   },
   sms: {
-    provider: process.env.SMS_PROVIDER === 'smsmisr' ? 'smsmisr' : 'logging',
+    provider: process.env.SMS_PROVIDER === 'beon' ? 'beon' : process.env.SMS_PROVIDER === 'smsmisr' ? 'smsmisr' : 'logging',
+    beon: { token: process.env.BEON_OTP_TOKEN?.trim() || null },
     smsMisr: {
       username: process.env.SMSMISR_USERNAME || null,
       password: process.env.SMSMISR_PASSWORD || null,

@@ -36,6 +36,7 @@ import { UpdateStaffMembershipUseCase } from './application/update-staff-members
 import { UpdateUserProfileUseCase } from './application/update-user-profile.use-case';
 import { VerifyOtpUseCase } from './application/verify-otp.use-case';
 import { VerifyResetCodeUseCase } from './application/verify-reset-code.use-case';
+import { BeOnOtpSender } from './infrastructure/beon-otp-sender';
 import { DeviceRepository } from './infrastructure/device.repository';
 import { LoggingOtpSender } from './infrastructure/logging-otp-sender';
 import { OtpRequestRepository } from './infrastructure/otp-request.repository';
@@ -121,13 +122,17 @@ import { UserRepository } from './infrastructure/user.repository';
     DeviceRepository,
     TokenService,
     PhoneRateLimiterService,
-    // File 12 Part 54: `SMS_PROVIDER` picks the sender; production boot
-    // already refuses anything but `smsmisr` (`env.validation.ts`).
+    BeOnOtpSender,
+    // File 12 Part 54: only a configured SMS sender is allowed in production.
     {
       provide: OTP_SENDER,
-      inject: [ConfigService, SmsMisrClient],
-      useFactory: (config: ConfigService, smsMisr: SmsMisrClient) =>
-        config.get<AppConfig['sms']>('sms')?.provider === 'smsmisr' ? new SmsMisrOtpSender(smsMisr) : new LoggingOtpSender(),
+      inject: [ConfigService, SmsMisrClient, BeOnOtpSender],
+      useFactory: (config: ConfigService, smsMisr: SmsMisrClient, beOn: BeOnOtpSender) => {
+        const provider = config.get<AppConfig['sms']>('sms')?.provider;
+        if (provider === 'beon') return beOn;
+        if (provider === 'smsmisr') return new SmsMisrOtpSender(smsMisr);
+        return new LoggingOtpSender();
+      },
     },
   ],
   exports: [
