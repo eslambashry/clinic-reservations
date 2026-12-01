@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { GenerateSlotsUseCase } from '../application/generate-slots.use-case';
+import { GenerateSlotsOptions, GenerateSlotsUseCase } from '../application/generate-slots.use-case';
+
+const RECENT_TEMPLATE_LOOKBACK_MS = 15 * 60_000;
 
 /**
  * File 12 Part 33.10: a thin `@Cron()` wrapper around `GenerateSlotsUseCase`,
@@ -16,12 +18,34 @@ import { GenerateSlotsUseCase } from '../application/generate-slots.use-case';
 @Injectable()
 export class SlotGenerationJob {
   private readonly logger = new Logger(SlotGenerationJob.name);
+  private running = false;
 
   constructor(@Inject(GenerateSlotsUseCase) private readonly generateSlots: GenerateSlotsUseCase) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
   async run(): Promise<void> {
-    const result = await this.generateSlots.execute();
-    this.logger.log(`Slot generation run: ${result.affiliationsProcessed} affiliations, ${result.slotsCreated} slots created`);
+    await this.sweep();
+  }
+
+  // New templates need not wait for the nightly rolling-window sweep. The
+  // lookback spans three ticks, so a skipped tick or short interruption
+  // does not lose a schedule change. The nightly sweep remains the backstop.
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async catchUpRecentTemplates(): Promise<void> {
+    await this.sweep({ updatedSince: new Date(Date.now() - RECENT_TEMPLATE_LOOKBACK_MS) });
+  }
+
+  private async sweep(options?: GenerateSlotsOptions): Promise<void> {
+    // Nest Schedule 4 does not wait for the previous callback; both cron
+    // entry points share this guard (including the coincident 01:00 tick).
+    if (this.running) return;
+    this.running = true;
+    try {
+      const result = await this.generateSlots.execute(options);
+      if (result.affiliationsProcessed === 0 && options?.updatedSince) return;
+      this.logger.log(`Slot generation run: ${result.affiliationsProcessed} affiliations, ${result.slotsCreated} slots created`);
+    } finally {
+      this.running = false;
+    }
   }
 }

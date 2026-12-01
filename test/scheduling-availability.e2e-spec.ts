@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { GenerateSlotsUseCase } from '../src/modules/scheduling-appointments/application/generate-slots.use-case';
+import { SlotGenerationJob } from '../src/modules/scheduling-appointments/infrastructure/slot-generation.job';
 import { PrismaService } from '../src/shared/kernel/prisma/prisma.service';
 
 /**
@@ -22,6 +23,8 @@ describe('Scheduling Availability (e2e)', () => {
   let prisma: PrismaService;
   let jwt: JwtService;
   let generateSlots: GenerateSlotsUseCase;
+  let slotGenerationJob: SlotGenerationJob;
+  let doctorToken: string;
 
   const suffix = randomUUID().slice(0, 8);
   // `specialties.code` is a UUID; the suffix above still names the other fixtures.
@@ -52,6 +55,7 @@ describe('Scheduling Availability (e2e)', () => {
     prisma = app.get(PrismaService);
     jwt = app.get(JwtService);
     generateSlots = app.get(GenerateSlotsUseCase);
+    slotGenerationJob = app.get(SlotGenerationJob);
 
     const adminUser = await prisma.user.create({ data: { phone: `+2012${suffix}0`, first_name: 'E2E', last_name: 'Admin' } });
     adminUserId = adminUser.id;
@@ -81,6 +85,10 @@ describe('Scheduling Availability (e2e)', () => {
 
     const doctorUser = await prisma.user.create({ data: { phone: `+2012${suffix}2`, first_name: 'E2E', last_name: 'Doctor' } });
     createdUserIds.push(doctorUser.id);
+    const doctorMembership = await prisma.roleMembership.create({
+      data: { user_id: doctorUser.id, role_code: 'DOCTOR', context_type: 'DOCTOR' },
+    });
+    doctorToken = jwt.sign({ sub: doctorUser.id, roleMembershipId: doctorMembership.id, roleCode: 'DOCTOR', contextType: 'DOCTOR', permissions: [] });
     const doctor = await prisma.doctor.create({ data: { user_id: doctorUser.id, specialty_code: specialtyCode, license_number: `LIC-${suffix}` } });
     doctorId = doctor.id;
 
@@ -183,6 +191,44 @@ describe('Scheduling Availability (e2e)', () => {
         expect(new Date(slot.endAt).getTime()).toBeGreaterThan(new Date(slot.startAt).getTime());
         expect(slot.startAt).toMatch(/Z$/); // UTC ISO-8601 (File 10 §2.3)
       }
+    });
+
+    it('publishes a new weekday saved in the doctor app on the next worker tick without changing existing holds/bookings', async () => {
+      const previouslyGenerated = await prisma.appointmentSlot.findMany({
+        where: { doctor_clinic_affiliation_id: affiliationId }, orderBy: { start_at: 'asc' }, take: 2,
+      });
+      expect(previouslyGenerated).toHaveLength(2);
+      const [held, booked] = previouslyGenerated;
+      await prisma.appointmentSlot.update({ where: { id: held.id }, data: { status: 'HELD' } });
+      await prisma.appointmentSlot.update({ where: { id: booked.id }, data: { status: 'BOOKED' } });
+
+      await request(app.getHttpServer())
+        .post('/v1/doctors/me/schedule-templates')
+        .set('Authorization', 'Bearer ' + doctorToken)
+        .send({ doctorClinicAffiliationId: affiliationId, weekday: 3, startTime: '09:00', endTime: '10:00', slotDurationMinutes: 15, bufferMinutes: 0 })
+        .expect(201);
+
+      const getSlots = () => request(app.getHttpServer())
+        .get('/v1/doctors/' + doctorId + '/slots').query({ clinicBranchId: branchId }).expect(200);
+      const isWednesday = (slot: { startAt: string }) => new Date(slot.startAt).getUTCDay() === 3;
+      expect((await getSlots()).body.data.slots.some(isWednesday)).toBe(false);
+
+      await slotGenerationJob.catchUpRecentTemplates();
+      const openSlots = (await getSlots()).body.data.slots;
+      const newSlots = openSlots.filter(isWednesday);
+      expect(newSlots.length).toBeGreaterThan(0);
+      expect(newSlots.every((slot: {startAt: string; endAt: string; status: string}) =>
+        slot.status === 'OPEN' && Date.parse(slot.endAt) - Date.parse(slot.startAt) === 15 * 60_000)).toBe(true);
+
+      await slotGenerationJob.catchUpRecentTemplates();
+      expect((await getSlots()).body.data.slots).toEqual(openSlots);
+      const untouched = await prisma.appointmentSlot.findMany({
+        where: { id: { in: [held.id, booked.id] } }, select: { id: true, status: true },
+      });
+      expect(untouched).toEqual(expect.arrayContaining([{ id: held.id, status: 'HELD' }, { id: booked.id, status: 'BOOKED' }]));
+
+      // Remove the extra test template so the original final delete/list test retains its scope.
+      await prisma.scheduleTemplate.deleteMany({ where: { doctor_clinic_affiliation_id: affiliationId, weekday: 3 } });
     });
 
     it('400s an invalid date range (to before from)', async () => {
