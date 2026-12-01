@@ -51,6 +51,20 @@ describe('SlotGenerationJob', () => {
     }
   });
 
+  it('recovers schedules missed before worker startup, then keeps regular ticks narrow', async () => {
+    const { job, execute } = setup();
+    execute.mockResolvedValue({ affiliationsProcessed: 1, slotsCreated: 0 });
+    const spy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T22:49:00Z'));
+    try {
+      await job.recoverOnStartup();
+      await job.catchUpRecentTemplates();
+      expect(execute).toHaveBeenNthCalledWith(1, { updatedSince: new Date('2026-11-30T22:49:00Z') });
+      expect(execute).toHaveBeenNthCalledWith(2, { updatedSince: new Date('2026-12-01T22:34:00Z') });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('does not block future ticks after a failed sweep', async () => {
     const { job, execute } = setup();
     const result = { affiliationsProcessed: 1, slotsCreated: 0 };

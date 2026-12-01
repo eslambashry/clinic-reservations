@@ -231,6 +231,37 @@ describe('Scheduling Availability (e2e)', () => {
       await prisma.scheduleTemplate.deleteMany({ where: { doctor_clinic_affiliation_id: affiliationId, weekday: 3 } });
     });
 
+    it('recovers a doctor schedule saved hours before startup without waiting for the nightly sweep', async () => {
+      await request(app.getHttpServer())
+        .post('/v1/doctors/me/schedule-templates')
+        .set('Authorization', 'Bearer ' + doctorToken)
+        .send({ doctorClinicAffiliationId: affiliationId, weekday: 4, startTime: '09:00', endTime: '10:00', slotDurationMinutes: 20, bufferMinutes: 0 })
+        .expect(201);
+
+      // This affiliation has not saved any template since the worker's
+      // regular 15-minute window closed.
+      await prisma.scheduleTemplate.updateMany({
+        where: { doctor_clinic_affiliation_id: affiliationId },
+        data: { updated_at: new Date(Date.now() - 2 * 60 * 60_000) },
+      });
+
+      const openSlots = async (): Promise<{ startAt: string }[]> =>
+        (await request(app.getHttpServer())
+          .get('/v1/doctors/' + doctorId + '/slots').query({ clinicBranchId: branchId }).expect(200)).body.data.slots;
+      const isThursday = ({ startAt }: { startAt: string }) => new Date(startAt).getUTCDay() === 4;
+      const before = await openSlots();
+      expect(before.some(isThursday)).toBe(false);
+      await slotGenerationJob.catchUpRecentTemplates();
+      expect(await openSlots()).toEqual(before);
+
+      await slotGenerationJob.recoverOnStartup();
+      const after = await openSlots();
+      expect(after.some(isThursday)).toBe(true);
+      expect(after).toEqual(expect.arrayContaining(before));
+
+      await prisma.scheduleTemplate.deleteMany({ where: { doctor_clinic_affiliation_id: affiliationId, weekday: 4 } });
+    });
+
     it('400s an invalid date range (to before from)', async () => {
       const res = await request(app.getHttpServer())
         .get(`/v1/doctors/${doctorId}/slots`)
