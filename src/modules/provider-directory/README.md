@@ -41,3 +41,9 @@ historical migrations, specialty codes, API fields and foreign keys are unchange
 The specialty repository still creates with name and optional parent only.
 `specialty-default.integration.spec.ts` checks the actual column default, verifies
 that Prisma omits `code` from the insert, and reads back the generated UUIDv4.
+
+### Directory visibility after onboarding
+
+An admin verifies the doctor and the clinic separately. A doctor needs an active affiliation to a verified branch of a verified clinic before appearing in public search. Search around a location additionally requires the real branch latitude/longitude and a match within the query radius. Admin doctor detail returns an admin-only `directoryReadiness` block showing these states. The admin review screen offers explicit clinic approval and location correction. It does not automatically approve a pending or suspended entity.
+
+Mobile registration optionally sends `clinic_lat` and `clinic_lng` together. They are saved on the clinic branch address. Older clients can still submit without a pin. For existing records with missing coordinates, review and save the actual location from the admin screen; do not guess from a city or re-verify suspended entities. Deploy the backend before clients that send the new fields.

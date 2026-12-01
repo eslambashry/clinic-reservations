@@ -23,6 +23,21 @@ export interface DoctorAffiliationSummary {
  * qualifications/fellowships/languages/isOnline columns exist yet.
  * `availableDays` comes from the separate `/slots` endpoint, not here.
  */
+export interface DoctorDirectoryReadiness {
+  visibleInSearch: boolean;
+  visibleInNearbySearch: boolean;
+  branches: Array<{
+    affiliationId: string;
+    affiliationStatus: string;
+    clinicId: string;
+    clinicStatus: string;
+    clinicDeleted: boolean;
+    branchId: string;
+    branchStatus: string;
+    location: { lat: number; lng: number } | null;
+  }>;
+}
+
 export interface DoctorDetail {
   id: string;
   name: string;
@@ -59,6 +74,7 @@ export interface DoctorDetail {
   regionCode?: string | null;
   status?: string;
   submittedAt?: string;
+  directoryReadiness?: DoctorDirectoryReadiness;
 }
 
 /**
@@ -85,11 +101,12 @@ export class GetDoctorUseCase {
     }
 
     const allAffiliations = await this.affiliations.findByDoctorId(this.prisma, doctorId, false);
-    const visibleAffiliations = isAdmin
-      ? allAffiliations
-      : allAffiliations.filter(
-          (a) => a.status === 'ACTIVE' && a.clinic_branch.status === 'VERIFIED' && a.clinic_branch.clinic.status === 'VERIFIED' && a.clinic_branch.clinic.deleted_at === null,
-        );
+    const searchableAffiliations = allAffiliations.filter((a) =>
+      a.status === 'ACTIVE' && a.clinic_branch.status === 'VERIFIED'
+      && isProviderEntityVisible({ status: a.clinic_branch.clinic.status, deletedAt: a.clinic_branch.clinic.deleted_at }),
+    );
+    const visibleAffiliations = isAdmin ? allAffiliations : searchableAffiliations;
+    const canAppear = isProviderEntityVisible({ status: doctor.status, deletedAt: doctor.deleted_at });
 
     const affiliations = visibleAffiliations.map(toAffiliationSummary);
     const primary = affiliations[0] ?? null;
@@ -121,9 +138,29 @@ export class GetDoctorUseCase {
         regionCode: doctor.region_code,
         status: doctor.status,
         submittedAt: doctor.created_at.toISOString(),
+        directoryReadiness: {
+          visibleInSearch: canAppear && searchableAffiliations.length > 0,
+          visibleInNearbySearch: canAppear && searchableAffiliations.some((a) => locationFor(a) !== null),
+          branches: allAffiliations.map((a) => ({
+            affiliationId: a.id,
+            affiliationStatus: a.status,
+            clinicId: a.clinic_branch.clinic_id,
+            clinicStatus: a.clinic_branch.clinic.status,
+            clinicDeleted: a.clinic_branch.clinic.deleted_at !== null,
+            branchId: a.clinic_branch_id,
+            branchStatus: a.clinic_branch.status,
+            location: locationFor(a),
+          })),
+        },
       }),
     };
   }
+}
+
+function locationFor(a: AffiliationWithBranch): { lat: number; lng: number } | null {
+  const { geo_lat, geo_lng } = a.clinic_branch.address;
+  if (geo_lat == null || geo_lng == null) return null;
+  return { lat: Number(geo_lat), lng: Number(geo_lng) };
 }
 
 function toAffiliationSummary(a: AffiliationWithBranch): DoctorAffiliationSummary {
