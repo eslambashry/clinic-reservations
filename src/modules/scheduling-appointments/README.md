@@ -11,7 +11,7 @@ authorization, booking or cancellation policy changed.
 
 **Phase 3 (Availability) is complete**: Admin CRUD for `schedule_templates`, the `GenerateSlotsUseCase`/`SlotGenerationJob` rolling-window materialization job, and `GET /v1/doctors/{doctorId}/slots` — see `docs/FILE_12_Engineering_Decisions_And_Conventions.md` Part 33 for the engineering decisions this closed.
 
-The worker checks recently added or updated schedule templates every five minutes and keeps the nightly full rolling-window sweep. A saved window can appear on the next successful check if its affiliation is public and the date has not been materialized previously; existing bookings and previously generated slots are preserved.
+The worker checks recently added or updated schedule templates every five minutes and keeps the nightly full rolling-window sweep. On startup it also checks the preceding 24 hours once, so a restart or deploy can recover a backlog outside the normal fast window. A saved window can appear on the next successful check if its affiliation is public and the date has not been materialized previously; existing bookings and previously generated slots are preserved.
 
 **Phase 4 (Appointments) is complete** (Part 35). Implemented and tested against a real local Postgres (unit + integration, `appointment-hold-concurrency.integration.spec.ts`):
 - `POST /v1/appointments/hold` / `POST /v1/appointments/{holdId}/confirm` — pay-at-clinic only, Payments module doesn't exist yet (Part 35.4).

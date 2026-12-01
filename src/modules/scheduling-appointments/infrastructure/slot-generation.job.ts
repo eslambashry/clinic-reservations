@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { GenerateSlotsOptions, GenerateSlotsUseCase } from '../application/generate-slots.use-case';
 
 const RECENT_TEMPLATE_LOOKBACK_MS = 15 * 60_000;
+const STARTUP_TEMPLATE_LOOKBACK_MS = 24 * 60 * 60_000;
 
 /**
  * File 12 Part 33.10: a thin `@Cron()` wrapper around `GenerateSlotsUseCase`,
@@ -35,15 +36,24 @@ export class SlotGenerationJob {
     await this.sweep({ updatedSince: new Date(Date.now() - RECENT_TEMPLATE_LOOKBACK_MS) });
   }
 
-  private async sweep(options?: GenerateSlotsOptions): Promise<void> {
+  /** Recover a recent backlog once, after the worker process has bootstrapped.
+   * This is deliberately called from worker.ts, not a provider lifecycle hook:
+   * API processes also instantiate this job, but must never generate slots.
+   */
+  async recoverOnStartup(): Promise<void> {
+    await this.sweep({ updatedSince: new Date(Date.now() - STARTUP_TEMPLATE_LOOKBACK_MS) }, true);
+  }
+
+  private async sweep(options?: GenerateSlotsOptions, startupRecovery = false): Promise<void> {
     // Nest Schedule 4 does not wait for the previous callback; both cron
     // entry points share this guard (including the coincident 01:00 tick).
     if (this.running) return;
     this.running = true;
     try {
       const result = await this.generateSlots.execute(options);
-      if (result.affiliationsProcessed === 0 && options?.updatedSince) return;
-      this.logger.log(`Slot generation run: ${result.affiliationsProcessed} affiliations, ${result.slotsCreated} slots created`);
+      if (result.affiliationsProcessed === 0 && options?.updatedSince && !startupRecovery) return;
+      const label = startupRecovery ? 'Slot generation startup recovery' : 'Slot generation run';
+      this.logger.log(`${label}: ${result.affiliationsProcessed} affiliations, ${result.slotsCreated} slots created`);
     } finally {
       this.running = false;
     }
