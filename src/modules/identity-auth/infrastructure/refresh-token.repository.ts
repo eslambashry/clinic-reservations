@@ -91,4 +91,15 @@ export class RefreshTokenRepository {
     });
     return result.count;
   }
+
+  /**
+   * Password rotation deliberately discards superseded login families. A
+   * stale device then receives INVALID_REFRESH_TOKEN, while replay protection
+   * still applies inside the retained login family.
+   */
+  async deletePasswordSessions(db: Prisma.TransactionClient, userId: string, exceptSessionId?: string): Promise<void> {
+    await db.refreshToken.deleteMany({
+      where: { user_id: userId, ...(exceptSessionId && { session_id: { not: exceptSessionId } }) },
+    });
+  }
 }

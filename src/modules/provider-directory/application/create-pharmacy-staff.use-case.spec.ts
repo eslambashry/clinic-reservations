@@ -8,7 +8,7 @@ describe('CreatePharmacyStaffUseCase', () => {
   function setup(branches: any[] = [{ id: 'b1' }]) {
     const tx = {} as any;
     const prisma = { $transaction: jest.fn((fn: any) => fn(tx)) };
-    const pharmacies = { findById: jest.fn().mockResolvedValue({ id: 'ph1', deleted_at: null }) };
+    const pharmacies = { findById: jest.fn().mockResolvedValue({ id: 'ph1', deleted_at: null, status: 'VERIFIED' }) };
     const branchRepo = { findByPharmacyId: jest.fn().mockResolvedValue(branches) };
     const staffAssignments = { acquireProvisioningLock: jest.fn(), create: jest.fn() };
     const roleMemberships = { setTitleSubtitle: jest.fn() };
@@ -44,6 +44,14 @@ describe('CreatePharmacyStaffUseCase', () => {
     const { pharmacies, useCase } = setup();
     pharmacies.findById.mockResolvedValue({ id: 'ph1', deleted_at: new Date() });
     await expect(useCase.execute('ph1', dto, actor)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('rejects an unverified pharmacy before creating the account', async () => {
+    const { useCase, pharmacies, provision } = setup();
+    pharmacies.findById.mockResolvedValue({ id: 'ph1', deleted_at: null, status: 'PENDING' });
+
+    await expect(useCase.execute('ph1', dto, actor)).rejects.toMatchObject({ code: 'PROVIDER_VERIFICATION_REQUIRED' });
+    expect(provision.execute).not.toHaveBeenCalled();
   });
 
   it('rejects when pharmacy has no branch', async () => {

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RoleContextType } from '@prisma/client';
 import { CreatePharmacyStaffUseCase } from '../application/create-pharmacy-staff.use-case';
@@ -8,7 +8,6 @@ import { UpdatePharmacyStaffUseCase } from '../application/update-pharmacy-staff
 import { CurrentUser } from '../../../shared/core/auth/current-user.decorator';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 import { Roles } from '../../../shared/core/auth/roles.decorator';
-import { IdempotencyInterceptor } from '../../../shared/core/idempotency/idempotency-key.interceptor';
 import { PharmacyStaffResponse, ProvisionedPharmacyStaffResponse } from '../domain/pharmacy-staff-response.util';
 import { CreatePharmacyStaffDto } from './dto/create-pharmacy-staff.dto';
 import { UpdatePharmacyStaffDto } from './dto/update-pharmacy-staff.dto';
@@ -41,7 +40,8 @@ export class PharmacyStaffController {
   }
 
   @Post()
-  @UseInterceptors(IdempotencyInterceptor)
+  // The provider row lock prevents duplicates without caching a credential response.
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Admin: provision the pharmacy staff account — returns the one-time generated password' })
   create(
     @Param('pharmacyId', ParseUUIDPipe) pharmacyId: string,
@@ -60,6 +60,18 @@ export class PharmacyStaffController {
     @CurrentUser() user: AccessTokenPayload,
   ): Promise<PharmacyStaffResponse> {
     return this.updatePharmacyStaff.execute(pharmacyId, id, dto, user);
+  }
+
+  @Post(':id/reset-password')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Admin: replace the staff password with a generated temporary password' })
+  resetPassword(
+    @Param('pharmacyId', ParseUUIDPipe) providerId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AccessTokenPayload,
+  ) {
+    return this.updatePharmacyStaff.execute(providerId, id, {}, user, true);
   }
 
   @Delete(':id')

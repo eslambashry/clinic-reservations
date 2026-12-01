@@ -11,11 +11,9 @@ import { PharmacyStaffAssignment, Prisma } from '@prisma/client';
  */
 @Injectable()
 export class PharmacyStaffAssignmentRepository {
-  /** Serialize the one-active-staff-per-pharmacy check and write. */
+  /** Serialize provisioning for this provider and hold its verification status stable through commit. */
   async acquireProvisioningLock(db: Prisma.TransactionClient, pharmacyId: string): Promise<void> {
-    await db.$queryRaw<Array<{ lock: string }>>(
-      Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`pharmacy-staff:${pharmacyId}`}, 0))::text AS lock`,
-    );
+    await db.$queryRaw(Prisma.sql`SELECT id FROM pharmacies WHERE id = ${pharmacyId}::uuid FOR UPDATE`);
   }
 
   create(

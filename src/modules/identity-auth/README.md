@@ -31,3 +31,5 @@ issuance/rotation and owner credential mutations. They require explicit,
 reviewed per-environment account separation and credential/session remediation.
 Revoking one conflicting membership does not remove its historical ownership
 meaning. No live data is rewritten by this policy or its test fixtures.
+
+For `PHARMACY_STAFF` and `LAB_STAFF`, `POST /v1/auth/password/set` accepts `current_password` alongside the new `password`. It verifies a live session and the current password, then rotates the hash and revokes other refresh sessions. This is the signed-in account owner's flow. Provider admin resets use the scoped `/staff/:id/reset-password` endpoint and revoke every refresh session for that account.

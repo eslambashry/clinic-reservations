@@ -91,7 +91,14 @@ export class ProvisionStaffUserUseCase {
         });
       }
     } else {
-      user = await this.users.create(tx, input.phone, input.displayName);
+      try {
+        user = await this.users.create(tx, input.phone, input.displayName);
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictError('PHONE_ALREADY_REGISTERED', 'رقم الهاتف مسجل لحساب آخر.');
+        }
+        throw error;
+      }
     }
 
     const generatedPassword = generateStaffPassword();

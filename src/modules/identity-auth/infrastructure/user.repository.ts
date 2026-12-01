@@ -40,6 +40,11 @@ export class UserRepository {
     });
   }
 
+  async invalidatePasswordSessions(db: Prisma.TransactionClient, id: string, exceptSessionId?: string): Promise<void> {
+    await this.refreshTokens.deletePasswordSessions(db, id, exceptSessionId);
+    await this.devices.deleteAllForUser(db, id, exceptSessionId);
+  }
+
   async setStatus(db: Prisma.TransactionClient, id: string, status: UserStatus): Promise<User> {
     await this.lockForAuthMutation(db, id);
     const user = await db.user.update({ where: { id }, data: { status } });

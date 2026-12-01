@@ -41,8 +41,8 @@ export class CreateLabStaffUseCase {
   ): Promise<ProvisionedLabStaffResponse> {
     return this.prisma.$transaction(
       async (tx) => {
-        const branches = await this.resolveLabStaff.requireLaboratoryBranches(tx, laboratoryId);
         await this.staffAssignments.acquireProvisioningLock(tx, laboratoryId);
+        const branches = await this.resolveLabStaff.requireLaboratoryBranches(tx, laboratoryId, true);
         if (branches.length === 0) {
           throw new BusinessRuleError(
             'LAB_HAS_NO_BRANCH',

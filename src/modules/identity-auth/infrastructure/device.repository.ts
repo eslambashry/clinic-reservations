@@ -73,8 +73,13 @@ export class DeviceRepository {
     return result.count;
   }
 
-  async deleteAllForUser(db: Prisma.TransactionClient, userId: string): Promise<number> {
-    const result = await db.device.deleteMany({ where: { user_id: userId } });
+  async deleteAllForUser(db: Prisma.TransactionClient, userId: string, exceptSessionId?: string): Promise<number> {
+    const result = await db.device.deleteMany({
+      where: {
+        user_id: userId,
+        ...(exceptSessionId && { OR: [{ session_id: null }, { session_id: { not: exceptSessionId } }] }),
+      },
+    });
     return result.count;
   }
 
