@@ -58,6 +58,18 @@ describe('SelfRegisterProviderUseCase', () => {
     return { grantRoleMembership, tx, specialties, clinics, addresses, branches, doctors, affiliations, audit, updateUserProfile, mediaStorage, scheduleTemplates, outbox, listActiveAdminUserIds, useCase };
   }
 
+  it('persists the selected clinic pin on the address used by proximity search', async () => {
+    const { addresses, tx, useCase } = setup();
+    await useCase.execute({ ...dto, clinic_lat: 28.6465, clinic_lng: 30.8419 }, actor);
+    expect(addresses.create).toHaveBeenCalledWith(tx, expect.objectContaining({ geoLat: 28.6465, geoLng: 30.8419 }));
+  });
+
+  it('rejects an incomplete clinic pin before starting registration', async () => {
+    const { clinics, useCase } = setup();
+    await expect(useCase.execute({ ...dto, clinic_lat: 28.6465 }, actor)).rejects.toBeInstanceOf(BusinessRuleError);
+    expect(clinics.create).not.toHaveBeenCalled();
+  });
+
   it('rejects an unknown specialty before creating anything', async () => {
     const { specialties, clinics, useCase } = setup();
     specialties.findByCode.mockResolvedValue(null);

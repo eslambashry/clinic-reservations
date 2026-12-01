@@ -87,6 +87,13 @@ export class SelfRegisterProviderUseCase {
   ) {}
 
   async execute(dto: SubmitProviderRegistrationDto, actor: AccessTokenPayload): Promise<SelfRegisterProviderResult> {
+    const { clinic_lat: lat, clinic_lng: lng } = dto;
+    const hasPin = lat != null || lng != null;
+    if (hasPin && (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)
+      || Math.abs(lat) > 90 || Math.abs(lng) > 180)) {
+      throw new BusinessRuleError('INVALID_CLINIC_LOCATION', 'أدخل إحداثيات صحيحة لموقع العيادة.');
+    }
+
     // Uploaded ahead of the transaction (same reasoning as `UploadPrescriptionUseCase`) — and before any DB write, so a malformed photo fails the whole submission before anything is created, rather than leaving a half-registered doctor with no photo.
     const photoUrl = await this.uploadPhotoIfPresent(dto.photo_data_uri, actor.sub);
 
@@ -106,6 +113,7 @@ export class SelfRegisterProviderUseCase {
         city: dto.city,
         regionCode: dto.region_code,
         countryCode: PROVIDER_REGISTRATION_CONSTANTS.DEFAULT_COUNTRY_CODE,
+        ...(hasPin && { geoLat: lat, geoLng: lng }),
       });
 
       const branch = await this.branches.create(tx, {

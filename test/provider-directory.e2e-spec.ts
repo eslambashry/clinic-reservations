@@ -51,6 +51,11 @@ describe('Provider Directory (e2e)', () => {
     prisma = app.get(PrismaService);
     jwt = app.get(JwtService);
 
+    await prisma.role.createMany({
+      data: ['ADMIN', 'PATIENT', 'DOCTOR'].map((code) => ({ code, name: code })),
+      skipDuplicates: true,
+    });
+
     const adminUser = await prisma.user.create({
       data: { phone: `+2011${suffix}0`, first_name: 'E2E', last_name: 'Admin' },
     });
@@ -117,10 +122,12 @@ describe('Provider Directory (e2e)', () => {
 
   afterAll(async () => {
     await prisma.auditLog.deleteMany({ where: { actor_user_id: { in: createdUserIds } } });
-    await prisma.doctorClinicAffiliation.deleteMany({ where: { doctor_id: doctorId } });
-    await prisma.doctor.delete({ where: { id: doctorId } });
-    await prisma.clinicBranch.delete({ where: { id: branchId } });
-    await prisma.clinic.delete({ where: { id: clinicId } });
+    if (doctorId) {
+      await prisma.doctorClinicAffiliation.deleteMany({ where: { doctor_id: doctorId } });
+      await prisma.doctor.delete({ where: { id: doctorId } });
+    }
+    if (branchId) await prisma.clinicBranch.delete({ where: { id: branchId } });
+    if (clinicId) await prisma.clinic.delete({ where: { id: clinicId } });
     await prisma.roleMembership.deleteMany({ where: { user_id: { in: [adminUserId, patientUserId] } } });
     await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     await prisma.specialty.delete({ where: { code: specialtyCode } });
@@ -171,6 +178,39 @@ describe('Provider Directory (e2e)', () => {
     });
   });
 
+  it('accepts the Flutter clinic pin and persists it without publishing the new applicant', async () => {
+    const server = app.getHttpServer();
+    const user = await prisma.user.create({ data: { phone: `+2011${suffix}3`, first_name: 'E2E', last_name: 'Applicant' } });
+    createdUserIds.push(user.id);
+    const membership = await prisma.roleMembership.create({
+      data: { user_id: user.id, role_code: 'PATIENT', context_type: 'PATIENT' },
+    });
+    const token = jwt.sign({ sub: user.id, roleMembershipId: membership.id, roleCode: 'PATIENT', contextType: 'PATIENT', permissions: [] });
+    const payload = {
+      specialty: specialtyCode, license_number: `PIN-${suffix}`, region_code: 'MNY',
+      clinic_name: 'QA Clinic Pin', clinic_address: 'QA Address', city: 'Minya',
+      phone: '+201111111114', consultation_fee: 200, clinic_lat: 28.6465, clinic_lng: 30.8419,
+    };
+    const { clinic_lng: _missing, ...incomplete } = payload;
+    const rejected = await request(server).post('/v1/provider/registration').set('Authorization', `Bearer ${token}`).send(incomplete).expect(422);
+    expect(rejected.body.error.code).toBe('INVALID_CLINIC_LOCATION');
+    const response = await request(server).post('/v1/provider/registration').set('Authorization', `Bearer ${token}`).send(payload).expect(201);
+    const registration = response.body.data;
+    const branch = await prisma.clinicBranch.findUniqueOrThrow({
+      where: { id: registration.clinicBranchId }, include: { address: true, clinic: true },
+    });
+    expect(Number(branch.address.geo_lat)).toBe(payload.clinic_lat);
+    expect(Number(branch.address.geo_lng)).toBe(payload.clinic_lng);
+    expect(branch.clinic.status).toBe('PENDING');
+    await request(server).get(`/v1/doctors/${registration.doctorId}`).expect(404);
+
+    await prisma.auditLog.deleteMany({ where: { actor_user_id: user.id } });
+    await prisma.doctorClinicAffiliation.deleteMany({ where: { doctor_id: registration.doctorId } });
+    await prisma.doctor.delete({ where: { id: registration.doctorId } });
+    await prisma.clinic.delete({ where: { id: branch.clinic_id } });
+    await prisma.address.delete({ where: { id: branch.address_id } });
+  });
+
   describe('golden path: Admin verifies, doctor becomes visible, Admin suspends, invisible again', () => {
     it('Admin verifies the doctor', async () => {
       await request(app.getHttpServer())
@@ -196,6 +236,40 @@ describe('Provider Directory (e2e)', () => {
       expect(item).toBeDefined();
       expect(item.clinicBranchId).toBe(branchId);
       expect(item.nextAvailableSlot).toBeNull();
+    });
+
+    it('explains why a verified doctor is hidden, then shows the real branch only in its geographic radius', async () => {
+      const server = app.getHttpServer();
+      const query = { specialty: specialtyCode };
+      const nearby = { ...query, lat: 28.6465, lng: 30.8419, radiusKm: 15 };
+      const search = async (params: Record<string, string | number>) => {
+        const res = await request(server).get('/v1/doctors/search').query(params).expect(200);
+        return res.body.data.items.find((item: { doctorId: string }) => item.doctorId === doctorId);
+      };
+      const adminReadiness = async () => {
+        const res = await request(server).get(`/v1/doctors/${doctorId}`).set('Authorization', `Bearer ${adminToken}`).expect(200);
+        return res.body.data.directoryReadiness;
+      };
+      await prisma.clinic.update({ where: { id: clinicId }, data: { status: 'PENDING' } });
+      expect(await search(query)).toBeUndefined();
+      expect(await adminReadiness()).toMatchObject({
+        visibleInSearch: false,
+        visibleInNearbySearch: false,
+        branches: [{ clinicId, clinicStatus: 'PENDING', branchId, location: null }],
+      });
+
+      await request(server).post(`/v1/clinics/${clinicId}/verify`).set('Authorization', `Bearer ${adminToken}`).expect(204);
+      expect(await search(query)).toBeDefined();
+      expect(await search(nearby)).toBeUndefined();
+
+      await request(server).patch(`/v1/clinic-branches/${branchId}`).set('Authorization', `Bearer ${adminToken}`)
+        .send({ address: { geoLat: nearby.lat, geoLng: nearby.lng } }).expect(200);
+      expect(await search(nearby)).toMatchObject({ clinicBranchId: branchId });
+      expect(await search({ ...nearby, lat: 30.0444, lng: 31.2357 })).toBeUndefined();
+      expect(await adminReadiness()).toMatchObject({ visibleInSearch: true, visibleInNearbySearch: true });
+
+      const publicDetail = await request(server).get(`/v1/doctors/${doctorId}`).expect(200);
+      expect(publicDetail.body.data).not.toHaveProperty('directoryReadiness');
     });
 
     it('an outbox ProviderVerified event was written in the same transaction as the status change', async () => {
