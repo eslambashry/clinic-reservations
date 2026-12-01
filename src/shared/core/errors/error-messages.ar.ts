@@ -89,6 +89,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   FILE_TOO_LARGE: 'حجم الملف أكبر من الحد المسموح به. أرفق ملفًا أصغر.',
   EMPTY_FILE: 'الملف المرفوع فارغ. تأكد من الملف وأعد رفعه.',
   INVALID_PHOTO_DATA_URI: 'صيغة الصورة المُرسَلة غير صحيحة. أعد رفع الصورة.',
+  INVALID_CLINIC_LOCATION: 'أدخل إحداثيات صحيحة لموقع العيادة.',
 
   // ── Scheduling & appointments ───────────────────────────────────────────
   SLOT_ALREADY_BOOKED: 'لم يعد هذا الموعد متاحًا. اختر موعدًا آخر.',
