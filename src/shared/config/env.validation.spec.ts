@@ -72,4 +72,13 @@ describe('validateEnv release configuration', () => {
   it('does not require an OTP template (OTPs fall back to the SMS API until one is approved)', () => {
     expect(validateEnv({ ...releaseConfig, ...smsMisrConfig, SMSMISR_OTP_TEMPLATE: undefined }).SMS_PROVIDER).toBe('smsmisr');
   });
+  it('accepts BeOn in production only with an organization API token', () => {
+    expect(validateEnv({ ...releaseConfig, SMS_PROVIDER: 'beon', BEON_OTP_TOKEN: 'test-only' }).SMS_PROVIDER).toBe('beon');
+    for (const token of [undefined, ' ', '']) {
+      expect(() => validateEnv({ ...releaseConfig, SMS_PROVIDER: 'beon', BEON_OTP_TOKEN: token })).toThrow(
+        'BEON_OTP_TOKEN is required',
+      );
+    }
+  });
+
 });

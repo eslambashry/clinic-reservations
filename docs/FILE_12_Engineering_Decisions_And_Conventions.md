@@ -1927,6 +1927,23 @@ This decision supersedes the earlier test-catalog assumptions in Parts 47,
 
 ## PART 54 — OTP SMS Provider: SMS Misr (resolves `DEC-003`, 2026-09-30)
 
+**BeOn option (2026-11-30).** BeOn is an explicit alternative for OTP delivery
+only. `SMS_PROVIDER=beon` requires `BEON_OTP_TOKEN` from the BeOn organization;
+the SMS Inbox webhook URL and its credential are not used. The adapter sends
+the existing code as a string in `custom_code` with `type: sms`. The
+backend's OTP verification, expiration, rate limits, purposes, and API
+contracts are unchanged. SMS Misr remains available and existing deployments
+do not change unless configuration changes. See [BeOn's OTP API](https://v3.api.beon.chat/docs/api#/operations/otpControllerV4.send).
+
+Before enabling, configure an approved OTP template and sender in BeOn, with
+Arabic as the account default if required, and verify real staging delivery
+with synthetic accounts for login/signup, password reset and account deletion.
+The BeOn endpoint uses the account OTP template, not our free-text OTP wording;
+check branding and wording for all three purposes before rollout. Store the
+token in Secret Manager, not in Flutter, logs, or Git. An API acknowledgement
+is not a device delivery receipt. Do not automatically retry on a timeout.
+
+
 **Decision.** SMS Misr's OTP API sends **OTP SMS only**: login/signup OTPs
 (`POST /v1/auth/otp/request`) and password-reset OTPs
 (`POST /v1/auth/password/forgot`). No other notification sends SMS. File 10's

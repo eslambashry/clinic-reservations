@@ -150,9 +150,14 @@ class EnvironmentVariables {
    * every environment — an explicitly chosen provider with no credentials
    * would otherwise only fail on the first OTP request.
    */
-  @IsIn(['', 'logging', 'smsmisr'])
+  @IsIn(['', 'logging', 'smsmisr', 'beon'])
   @IsOptional()
-  SMS_PROVIDER?: '' | 'logging' | 'smsmisr';
+  SMS_PROVIDER?: '' | 'logging' | 'smsmisr' | 'beon';
+
+  /** Organization API token for the BeOn OTP endpoint, not the SMS Inbox webhook token. */
+  @IsString()
+  @IsOptional()
+  BEON_OTP_TOKEN?: string;
 
   /** SMS Misr `environment`: `test` (default — nothing is delivered) or `live` (needs an approved sender + template). */
   @IsIn(['', 'test', 'live'])
@@ -213,6 +218,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
       throw new Error(`Invalid environment configuration:\n${smsMisrErrors.join('\n')}`);
     }
   }
+  if (validated.SMS_PROVIDER === 'beon' && !validated.BEON_OTP_TOKEN?.trim()) {
+    throw new Error('Invalid environment configuration: BEON_OTP_TOKEN is required when SMS_PROVIDER=beon');
+  }
   if (validated.NODE_ENV === NodeEnv.Production) {
     const blockers: string[] = [];
     if (validated.JWT_ACCESS_SECRET.length < 32) {
@@ -249,9 +257,9 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     }
 
     // LoggingOtpSender would silently swallow every OTP in production.
-    if (validated.SMS_PROVIDER !== 'smsmisr') {
-      blockers.push('SMS_PROVIDER must be smsmisr (the logging OTP sender is development-only)');
-    } else if (validated.SMSMISR_ENVIRONMENT !== 'live') {
+    if (validated.SMS_PROVIDER !== 'smsmisr' && validated.SMS_PROVIDER !== 'beon') {
+      blockers.push('SMS_PROVIDER must be smsmisr or beon (the logging OTP sender is development-only)');
+    } else if (validated.SMS_PROVIDER === 'smsmisr' && validated.SMSMISR_ENVIRONMENT !== 'live') {
       // SMS Misr's test environment accepts requests but delivers nothing.
       blockers.push('SMSMISR_ENVIRONMENT must be live (the test environment delivers no SMS)');
     }
