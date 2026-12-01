@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, RoleContextType } from '@prisma/client';
 import { ListStaffByContextUseCase, StaffMember } from '../../identity-auth/application/list-staff-by-context.use-case';
-import { NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { BusinessRuleError, NotFoundError } from '../../../shared/core/errors/domain-errors';
 import { LabBranchRepository } from '../infrastructure/lab-branch.repository';
 import { LaboratoryRepository } from '../infrastructure/laboratory.repository';
 
@@ -28,10 +28,13 @@ export class ResolveLabStaffUseCase {
   ) {}
 
   /** 404s a missing or soft-deleted laboratory before any staff work happens. */
-  async requireLaboratoryBranches(db: Prisma.TransactionClient, laboratoryId: string) {
+  async requireLaboratoryBranches(db: Prisma.TransactionClient, laboratoryId: string, requireVerified = false) {
     const laboratory = await this.laboratories.findById(db, laboratoryId);
     if (!laboratory || laboratory.deleted_at) {
       throw new NotFoundError('Laboratory', laboratoryId);
+    }
+    if (requireVerified && laboratory.status !== 'VERIFIED') {
+      throw new BusinessRuleError('PROVIDER_VERIFICATION_REQUIRED', 'يجب توثيق الجهة قبل إنشاء حساب المسؤول.');
     }
     return this.branches.findByLaboratoryId(db, laboratoryId);
   }

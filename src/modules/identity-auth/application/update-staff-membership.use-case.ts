@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import * as argon2 from '@node-rs/argon2';
 import { Prisma, RoleContextType, UserStatus } from '@prisma/client';
 import { ConflictError, NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { generateStaffPassword } from '../domain/staff-password.util';
 import { canOwnerManageIdentity } from '../domain/staff-identity.rules';
 import { RoleMembershipRepository } from '../infrastructure/role-membership.repository';
 import { UserRepository } from '../infrastructure/user.repository';
@@ -19,6 +20,7 @@ export interface UpdateStaffMembershipInput {
   displayName?: string;
   status?: UserStatus;
   password?: string;
+  resetPassword?: boolean;
   title?: string;
   subtitle?: string;
 }
@@ -67,9 +69,13 @@ export class UpdateStaffMembershipUseCase {
       user = await this.users.setStatus(tx, user.id, input.status);
     }
 
-    if (input.password !== undefined) {
-      const passwordHash = await argon2.hash(input.password);
+    const replacement = input.resetPassword ? generateStaffPassword() : input.password;
+    if (replacement !== undefined) {
+      const passwordHash = await argon2.hash(replacement);
       user = await this.users.setPassword(tx, user.id, passwordHash);
+      if (input.resetPassword || input.contextType === RoleContextType.LAB_STAFF) {
+        await this.users.invalidatePasswordSessions(tx, user.id);
+      }
     }
 
     if (input.title !== undefined || input.subtitle !== undefined) {
@@ -89,7 +95,7 @@ export class UpdateStaffMembershipUseCase {
       clinicBranchIds: [],
       status: user.status,
       createdAt: membership.created_at,
-      generatedPassword: input.password,
+      generatedPassword: replacement,
     };
   }
 }

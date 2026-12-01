@@ -33,6 +33,7 @@ export class UpdateLabStaffUseCase {
     staffId: string,
     dto: UpdateLabStaffDto,
     actor: AccessTokenPayload,
+    resetPassword = false,
   ): Promise<LabStaffResponse> {
     return this.prisma.$transaction(async (tx) => {
       const laboratory = await this.laboratories.findById(tx, laboratoryId);
@@ -55,6 +56,7 @@ export class UpdateLabStaffUseCase {
         contextId: branchId,
         displayName: dto.display_name,
         status: dto.status,
+        ...(resetPassword && { resetPassword: true }),
         password: dto.password,
         title: dto.title,
         subtitle: dto.subtitle,
@@ -63,7 +65,7 @@ export class UpdateLabStaffUseCase {
       await this.audit.record(tx, {
         actorUserId: actor.sub,
         actorRoleMembershipId: actor.roleMembershipId,
-        action: 'laboratory.lab_staff.update',
+        action: resetPassword || dto.password !== undefined ? 'laboratory.lab_staff.reset_password' : 'laboratory.lab_staff.update',
         resourceType: 'role_membership',
         resourceId: staff.roleMembershipId,
       });

@@ -9,7 +9,7 @@ describe('SetPasswordUseCase', () => {
     const tx = {};
     const prisma = { $transaction: jest.fn((fn: any) => fn(tx)) };
     const users = { setPassword: jest.fn() };
-    const useCase = new SetPasswordUseCase(prisma as any, users as any);
+    const useCase = new SetPasswordUseCase(prisma as any, users as any, {} as any);
     return { prisma, tx, users, useCase };
   }
 

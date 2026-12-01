@@ -34,7 +34,8 @@ export class UpdatePharmacyStaffUseCase {
     staffId: string,
     dto: UpdatePharmacyStaffDto,
     actor: AccessTokenPayload,
-  ): Promise<PharmacyStaffResponse> {
+    resetPassword = false,
+  ): Promise<PharmacyStaffResponse & { generated_password?: string }> {
     return this.prisma.$transaction(async (tx) => {
       const pharmacy = await this.pharmacies.findById(tx, pharmacyId);
       if (!pharmacy || pharmacy.deleted_at) {
@@ -56,6 +57,7 @@ export class UpdatePharmacyStaffUseCase {
         contextId: branchId,
         displayName: dto.display_name,
         status: dto.status,
+        ...(resetPassword && { resetPassword: true }),
         title: dto.title,
         subtitle: dto.subtitle,
       });
@@ -63,12 +65,15 @@ export class UpdatePharmacyStaffUseCase {
       await this.audit.record(tx, {
         actorUserId: actor.sub,
         actorRoleMembershipId: actor.roleMembershipId,
-        action: 'provider_directory.pharmacy_staff.update',
+        action: resetPassword ? 'provider_directory.pharmacy_staff.reset_password' : 'provider_directory.pharmacy_staff.update',
         resourceType: 'role_membership',
         resourceId: staff.roleMembershipId,
       });
 
-      return toPharmacyStaffResponse(staff, branchId);
+      return {
+        ...toPharmacyStaffResponse(staff, branchId),
+        ...(staff.generatedPassword && { generated_password: staff.generatedPassword }),
+      };
     });
   }
 }

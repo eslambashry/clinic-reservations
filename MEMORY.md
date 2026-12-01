@@ -296,3 +296,7 @@ Requires `.env` (copy `.env.example`): `DATABASE_URL`, `DIRECT_URL`, `REDIS_URL`
 | **Correlation ID** | A per-request ID propagated via `AsyncLocalStorage`, present in every log line and error envelope, used to trace a request across the API and worker processes. |
 | **POSTPONE module** | A domain module with a schema (`prisma/schema/postponed.prisma`) but explicitly no logic to be built without a new product decision: encounter-emr, reviews, fraud, analytics, family-accounts. (`laboratory` was in this list until it was un-postponed 2026-09-02, File 12 Part 47 — it is now a full MVP module with its own `prisma/schema/laboratory.prisma`.) |
 | **Modular monolith** | This repo's architecture: one deployable API process + one worker process + one Postgres DB, with strict module boundaries designed to allow future extraction into real services. |
+
+## Pharmacy and laboratory account onboarding
+
+Provider staff provisioning requires a `VERIFIED` parent and a branch owned by that provider. The provider row is locked through provisioning to serialize a single account across branches and to coordinate with verification and suspension. Admin reset is a scoped staff action that returns a fresh temporary password in a `no-store` response, revokes refresh sessions, and records the action without credentials. Provider staff change their own password through `/v1/auth/password/set` using their current password and a live session. Their current refresh session is retained.

@@ -168,7 +168,12 @@ export class IdentityAuthController {
   @Post('password/set')
   @HttpCode(204)
   async setPasswordEndpoint(@CurrentUser() payload: AccessTokenPayload, @Body() dto: SetPasswordDto): Promise<void> {
-    await this.setPassword.execute({ userId: payload.sub, password: dto.password });
+    const isProviderStaff = payload.contextType === 'PHARMACY_STAFF' || payload.contextType === 'LAB_STAFF';
+    await this.setPassword.execute({
+      userId: payload.sub,
+      password: dto.password,
+      ...(isProviderStaff && { staffSession: { id: payload.sid, currentPassword: dto.current_password } }),
+    });
   }
 
   @Public()
