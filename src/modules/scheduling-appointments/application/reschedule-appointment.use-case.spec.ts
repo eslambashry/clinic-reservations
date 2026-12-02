@@ -36,7 +36,7 @@ describe('RescheduleAppointmentUseCase', () => {
     const audit = { record: jest.fn() };
     const outbox = { emit: jest.fn() };
     const appointmentScope = { execute: jest.fn().mockResolvedValue({ kind: 'PATIENT', patientUserId: 'patient-1' }) };
-    const affiliationBilling = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1', clinicBranchId: 'branch-1' }) };
+    const affiliationBilling = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1', clinicBranchId: 'branch-1', affiliationStatus: 'ACTIVE' }) };
     const assistantUserIds = { execute: jest.fn().mockResolvedValue(['assistant-1']) };
     const useCase = new RescheduleAppointmentUseCase(
       prisma as any,
@@ -49,7 +49,7 @@ describe('RescheduleAppointmentUseCase', () => {
       affiliationBilling as any,
       assistantUserIds as any,
     );
-    return { tx, appointments, slots, holds, audit, outbox, appointmentScope, useCase };
+    return { tx, appointments, slots, holds, audit, outbox, appointmentScope, affiliationBilling, useCase };
   }
 
   it('404s when the appointment does not exist or belongs to a different patient', async () => {
@@ -125,7 +125,7 @@ describe('RescheduleAppointmentUseCase', () => {
 
       expect(result).toEqual({ status: 'CONFIRMED', appointmentId: 'appointment-2', slotId: 'new-slot', previousAppointmentId: 'appointment-1' });
       expect(appointments.markRescheduled).toHaveBeenCalledWith(tx, 'appointment-1', 1, expect.any(Date));
-      expect(slots.releaseBooked).toHaveBeenCalledWith(tx, 'old-slot');
+      expect(slots.releaseBooked).toHaveBeenCalledWith(tx, 'old-slot', expect.any(Date));
       expect(slots.markHeld).toHaveBeenCalledWith(tx, 'new-slot');
       expect(holds.markConverted).toHaveBeenCalledWith(tx, 'hold-2', 1, expect.any(Date));
       expect(slots.markBooked).toHaveBeenCalledWith(tx, 'new-slot');
@@ -137,6 +137,17 @@ describe('RescheduleAppointmentUseCase', () => {
         tx,
         expect.objectContaining({ actorUserId: 'patient-1', action: 'scheduling_appointments.appointment.reschedule', resourceId: 'appointment-1' }),
       );
+    });
+
+    it('does not move or release a booking when the affiliation is paused', async () => {
+      const { appointments, slots, affiliationBilling, useCase } = arrangePatient({ payment_intent_id: null, remaining_balance: null });
+      affiliationBilling.execute.mockResolvedValue({ affiliationStatus: 'PAUSED' });
+
+      await expect(useCase.execute('appointment-1', input, actor)).rejects.toMatchObject({ code: 'AFFILIATION_PAUSED', httpStatus: 422 });
+
+      expect(appointments.markRescheduled).not.toHaveBeenCalled();
+      expect(slots.releaseBooked).not.toHaveBeenCalled();
+      expect(slots.markHeld).not.toHaveBeenCalled();
     });
 
     it('carries the SAME payment intent and remaining balance onto the new appointment (no second capture)', async () => {

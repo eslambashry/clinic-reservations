@@ -36,7 +36,7 @@ export type RescheduleAppointmentResult = RescheduleAppointmentConfirmedResult;
  * (provider) — one use-case, two routes, per File 12 Part 35.10-35.13 and
  * Part 49.9.
  *
- * Shared spine, in one transaction: release the old slot, claim the new one,
+ * Shared spine, in one transaction: claim the new slot, release the old one,
  * create an `AppointmentHold` carrying `rescheduledFromAppointmentId`, mark
  * the old appointment `RESCHEDULED`. The new slot must belong to the **same
  * affiliation** — a different doctor or branch is not a reschedule and is
@@ -99,12 +99,19 @@ export class RescheduleAppointmentUseCase {
           throw slotAlreadyStarted(newSlot.id);
         }
 
+        // Match the patient hold gate for a booking on this affiliation.
+        // A pause protects the existing appointment but prevents moves to a new time.
+        const patientBilling = scope.kind === 'PATIENT'
+          ? await this.affiliationBilling.execute(tx, appointment.doctor_clinic_affiliation_id)
+          : undefined;
+        if (patientBilling?.affiliationStatus === 'PAUSED') {
+          throw new BusinessRuleError('AFFILIATION_PAUSED', 'الحجز غير متاح حاليًا في هذا الفرع.');
+        }
+
         const rescheduled = await this.appointments.markRescheduled(tx, appointment.id, appointment.version, startsAfter);
         if (!rescheduled) {
           throw new ConflictError('APPOINTMENT_STATE_CHANGED', 'تم تعديل هذا الموعد من جهة أخرى. حدّث الصفحة ثم أعد المحاولة.', { appointmentId });
         }
-
-        await this.slots.releaseBooked(tx, appointment.slot_id);
 
         const claimed = await this.slots.markHeld(tx, newSlot.id);
         if (!claimed) {
@@ -172,6 +179,14 @@ export class RescheduleAppointmentUseCase {
           remainingBalance: appointment.remaining_balance?.toFixed(2),
         });
 
+        // Only a future BOOKED slot can reopen for patients. BLOCKED slots
+        // (or a slot that elapsed while the move was processing) stay unavailable.
+        if (scope.kind === 'PATIENT') {
+          await this.slots.releaseBooked(tx, appointment.slot_id, new Date());
+        } else {
+          await this.slots.releaseBooked(tx, appointment.slot_id);
+        }
+
         await this.audit.record(tx, {
           actorUserId: actor.sub,
           actorRoleMembershipId: actor.roleMembershipId,
@@ -190,10 +205,9 @@ export class RescheduleAppointmentUseCase {
             patientId: appointment.patient_id,
             doctorClinicAffiliationId: appointment.doctor_clinic_affiliation_id,
           });
-        } else {
+        } else if (patientBilling) {
           // Patient-initiated: tell the patient it is confirmed and fan out to
           // the doctor/assistants exactly like a confirm-of-a-reschedule-hold.
-          const billing = await this.affiliationBilling.execute(tx, appointment.doctor_clinic_affiliation_id);
           await this.outbox.emit(tx, 'AppointmentConfirmed', {
             appointmentId: replacement.id,
             slotId: newSlot.id,
@@ -201,9 +215,9 @@ export class RescheduleAppointmentUseCase {
           });
           await this.outbox.emit(tx, 'AppointmentRescheduledForDoctor', {
             appointmentId: replacement.id,
-            doctorUserId: billing.doctorUserId,
+            doctorUserId: patientBilling.doctorUserId,
           });
-          const assistantIds = await this.assistantUserIds.execute(tx, billing.clinicBranchId);
+          const assistantIds = await this.assistantUserIds.execute(tx, patientBilling.clinicBranchId);
           for (const assistantUserId of assistantIds) {
             await this.outbox.emit(tx, 'AppointmentRescheduledForAssistant', {
               appointmentId: replacement.id,

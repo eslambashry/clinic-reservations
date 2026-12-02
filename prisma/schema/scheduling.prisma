@@ -25,7 +25,7 @@ model AppointmentSlot {
   version                      Int                     @default(1)
   holds                        AppointmentHold[]
   affiliation                  DoctorClinicAffiliation @relation(fields: [doctor_clinic_affiliation_id], references: [id], onDelete: Cascade)
-  appointment                  Appointment?
+  appointments                 Appointment[]
 
   @@unique([doctor_clinic_affiliation_id, start_at])
   @@index([end_at])
@@ -68,9 +68,12 @@ model AppointmentHold {
   @@map("appointment_holds")
 }
 
+/// DB-only invariant: one appointment that still occupies a slot. The partial
+/// unique index excludes CANCELLED/RESCHEDULED so their history remains while
+/// another patient books the released slot. Prisma 5 cannot represent it.
 model Appointment {
   id                              String                  @id @default(uuid()) @db.Uuid
-  slot_id                         String                  @unique @db.Uuid
+  slot_id                         String                  @db.Uuid
   patient_id                      String                  @db.Uuid
   doctor_clinic_affiliation_id    String                  @db.Uuid
   status                          AppointmentStatus       @default(HELD)
@@ -101,6 +104,7 @@ model Appointment {
   lab_orders                      LabOrder[]
   pharmacy_orders                 PharmacyOrder[]
 
+  @@index([slot_id])
   @@index([patient_id, status])
   @@index([status, visit_status])
   @@map("appointments")
