@@ -38,12 +38,21 @@ use-cases the patient routes call, with ownership resolved through
 The Admin (`/v1/schedule-templates`) and patient (`/v1/appointments`) routes
 are unchanged.
 
-One behavioural difference worth knowing: a **provider**-initiated reschedule
-completes in one transaction (hold → convert → book → new `CONFIRMED`
-appointment) rather than returning a 5-minute hold the patient must confirm,
-because the old appointment is already `RESCHEDULED` by then and an expired
-hold would strand the patient with nothing. `payment_intent_id` carries over.
-See Part 49.9 for the full reasoning.
+Both patient- and provider-initiated rescheduling complete in one transaction
+(claim, hold, convert, book) and carry over the original payment intent.
+The original appointment remains RESCHEDULED for history. A failed change
+does not affect the old appointment or its slot.
+
+An eligible old slot can be booked by a different patient, even with
+RESCHEDULED or CANCELLED rows retained. PostgreSQL enforces one occupying
+appointment per slot with the partial unique index in
+20261202110000_allow_reuse_of_released_appointment_slots, created before
+the old unconditional index is dropped. The patient move does not open
+past or explicitly BLOCKED old slots or allow a new time in a PAUSED
+affiliation. Materialized slots are not retroactively invalidated by template
+edits; this follows the existing schedule model. The prior API revision can
+run on the migrated schema. Do not recreate the unconditional index after
+slot reuse, because it would reject retained history.
 
 Added 2026-09-05 (Part 50, Payments Phase 9 — online gateway + internal
 wallet, DEC-001 = Paymob): `POST /v1/appointments/{holdId}/payments`
