@@ -97,7 +97,10 @@ export class ListLabOrdersUseCase {
    * documents.
    */
   private async enrichAll(rows: LabOrder[]): Promise<LabOrderDetail[]> {
-    const custodyByOrder = await this.getCustodyEvents.executeForOrders(this.prisma, rows.map((r) => r.id));
+    const [custodyByOrder, labNames] = await Promise.all([
+      this.getCustodyEvents.executeForOrders(this.prisma, rows.map((row) => row.id)),
+      this.labOrders.findBrandNamesByBranchIds(this.prisma, rows.map((row) => row.lab_branch_id)),
+    ]);
 
     return Promise.all(
       rows.map(async (order) => {
@@ -123,7 +126,7 @@ export class ListLabOrdersUseCase {
           r.file_url ? { ...r, file_url: this.mediaStorage.getSignedUrl(r.file_url, MEDIA_CONSTANTS.SIGNED_URL_TTL_SECONDS) } : r,
         );
 
-        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails);
+        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null);
       }),
     );
   }

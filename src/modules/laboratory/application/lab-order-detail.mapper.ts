@@ -34,6 +34,7 @@ export interface LabOrderDetail {
   createdAt: string;
   updatedAt: string;
   branchId: string;
+  labName: string | null;
   origin: 'PATIENT' | 'PROVIDER';
   patient: { id: string; firstName: string | null; lastName: string | null; phoneMasked: string };
   items: LabOrderItemDetail[];
@@ -85,6 +86,7 @@ export function buildLabOrderDetail(
   results: LabResultDocument[],
   custodyEvents: CustodyEventDetail[],
   notes: NoteDetail[],
+  labName: string | null = null,
 ): LabOrderDetail {
   return {
     id: order.id,
@@ -93,6 +95,7 @@ export function buildLabOrderDetail(
     createdAt: order.created_at.toISOString(),
     updatedAt: order.updated_at.toISOString(),
     branchId: order.lab_branch_id,
+    labName,
     origin: order.doctor_id ? 'PROVIDER' : 'PATIENT',
     patient: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, phoneMasked: patient.phoneMasked },
     items: items.map((item) => ({

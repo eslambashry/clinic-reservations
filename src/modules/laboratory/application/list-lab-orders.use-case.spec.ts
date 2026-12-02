@@ -4,7 +4,7 @@ const patient = { id: 'patient-1', firstName: 'Sara', lastName: 'Ali', phoneMask
 
 function setup() {
   const prisma = {} as any;
-  const labOrders = { findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() };
+  const labOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Lab']])),  findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() };
   const labOrderItems = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labResults = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labOrderNotes = { findByOrderId: jest.fn().mockResolvedValue([]) };

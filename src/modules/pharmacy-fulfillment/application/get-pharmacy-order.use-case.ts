@@ -58,9 +58,10 @@ export class GetPharmacyOrderUseCase {
       throw new NotFoundError('PharmacyOrder', pharmacyOrderId);
     }
 
-    const [patient, prescription] = await Promise.all([
+    const [patient, prescription, pharmacyNames] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
+      this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, [order.pharmacy_branch_id]),
     ]);
     if (!patient || !prescription) {
       // Both rows are FK-guaranteed to exist by the time an order exists — a
@@ -74,6 +75,7 @@ export class GetPharmacyOrderUseCase {
       doctorName = doctor ? [doctor.firstName, doctor.lastName].filter(Boolean).join(' ') || null : null;
     }
 
-    return buildPharmacyOrderDetail(order, patient, prescription, doctorName);
+    const pharmacyName = order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null;
+    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName);
   }
 }

@@ -29,7 +29,7 @@ function order(overrides: Partial<Record<string, any>> = {}) {
 
 function setup() {
   const prisma = {} as any;
-  const labOrders = { findById: jest.fn() };
+  const labOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Lab']])),  findById: jest.fn() };
   const labOrderItems = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labResults = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labOrderNotes = { findByOrderId: jest.fn().mockResolvedValue([]) };

@@ -66,20 +66,17 @@ export class RecordResultUseCase {
       throw new ForbiddenError('FORBIDDEN', 'هذا الحساب غير مرتبط بفرع معمل نشِط.');
     }
 
-    // Files upload to ImageKit before the transaction opens — same
-    // reasoning as `UploadPrescriptionUseCase`: an external round trip has
-    // no business holding a DB transaction open.
+    // Authorize before sending sensitive bytes off-process. Re-check in
+    // the write transaction because order state may change during upload.
+    const branchId = membership.contextId;
+    await this.requireRecordableOrder(this.prisma, labOrderId, branchId);
     const uploaded = await Promise.all(
       input.files.map((file) => this.mediaStorage.upload(file, { folder: `lab-results/${labOrderId}`, isPrivate: true })),
     );
     const fileUrls = uploaded.map((stored) => stored.url);
 
     return this.prisma.$transaction(async (tx) => {
-      const order = await this.labOrders.findById(tx, labOrderId);
-      if (!order || order.lab_branch_id !== membership.contextId) {
-        throw new NotFoundError('LabOrder', labOrderId);
-      }
-      assertStatusIn(order.status, ['IN_ANALYSIS', 'RESULTS_READY'], 'LAB_ORDER_NOT_IN_ANALYSIS', 'لا يمكن تسجيل النتائج إلا أثناء التحليل أو بعده.');
+      const order = await this.requireRecordableOrder(tx, labOrderId, branchId);
 
       if (!input.itemId) {
         return this.recordFreeformResult(tx, order, input, fileUrls, actor);
@@ -138,6 +135,15 @@ export class RecordResultUseCase {
 
       return { labOrderId, status };
     });
+  }
+
+  private async requireRecordableOrder(db: Prisma.TransactionClient, orderId: string, branchId: string) {
+    const order = await this.labOrders.findById(db, orderId);
+    if (!order || order.lab_branch_id !== branchId) {
+      throw new NotFoundError('LabOrder', orderId);
+    }
+    assertStatusIn(order.status, ['IN_ANALYSIS', 'RESULTS_READY'], 'LAB_ORDER_NOT_IN_ANALYSIS', 'لا يمكن تسجيل النتيجة قبل بدء التحليل.');
+    return order;
   }
 
   /** A referral order with no historical item rows receives order-level results. */

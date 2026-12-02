@@ -5,7 +5,7 @@ const prescription = { id: 'presc-1', source: 'PATIENT_UPLOADED', status: 'ACCEP
 
 function setup() {
   const prisma = {} as any;
-  const pharmacyOrders = { findForPatient: jest.fn(), findForBranch: jest.fn(), findForDoctor: jest.fn() };
+  const pharmacyOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn(), findForBranch: jest.fn(), findForDoctor: jest.fn() };
   const getActiveRoleMembership = { executeByRoleMembershipId: jest.fn() };
   const getUserSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const getPrescriptionSummary = { execute: jest.fn().mockResolvedValue(prescription) };
@@ -59,6 +59,22 @@ describe('ListPharmacyOrdersUseCase', () => {
       expect.objectContaining({ limit: 21, sortDirection: 'desc' }),
     );
     expect(result.orders).toEqual([expect.objectContaining({ id: 'order-1', patient })]);
+  });
+
+  it('returns assigned pharmacy brands in a single scoped page lookup', async () => {
+    const { pharmacyOrders, prisma, useCase } = setup();
+    pharmacyOrders.findForPatient.mockResolvedValue([
+      { ...row('assigned', '2026-08-29T10:00:00Z'), pharmacy_branch_id: 'branch-1' },
+      { ...row('unassigned', '2026-08-29T09:00:00Z'), pharmacy_branch_id: null },
+      { ...row('next-page', '2026-08-29T08:00:00Z'), pharmacy_branch_id: 'branch-not-on-page' },
+    ]);
+    const result = await useCase.execute({ limit: 2 }, patientActor);
+    expect(result.orders).toMatchObject([
+      { id: 'assigned', pharmacyName: 'Synthetic Pharmacy' },
+      { id: 'unassigned', pharmacyName: null },
+    ]);
+    expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledTimes(1);
+    expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledWith(prisma, ['branch-1', null]);
   });
 
   it("lists the caller's branch queue for a PHARMACY_STAFF actor", async () => {

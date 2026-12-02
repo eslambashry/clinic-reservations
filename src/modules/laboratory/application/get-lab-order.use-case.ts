@@ -60,13 +60,14 @@ export class GetLabOrderUseCase {
       throw new NotFoundError('LabOrder', labOrderId);
     }
 
-    const [patient, prescription, items, results, notes, custodyByOrder] = await Promise.all([
+    const [patient, prescription, items, results, notes, custodyByOrder, labNames] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       order.prescription_id ? this.getPrescriptionSummary.execute(this.prisma, order.prescription_id) : Promise.resolve(null),
       this.labOrderItems.findByOrderId(this.prisma, order.id),
       this.labResults.findByOrderId(this.prisma, order.id),
       this.labOrderNotes.findByOrderId(this.prisma, order.id),
       this.getCustodyEvents.executeForOrders(this.prisma, [order.id]),
+      this.labOrders.findBrandNamesByBranchIds(this.prisma, [order.lab_branch_id]),
     ]);
     if (!patient) {
       // FK-guaranteed to exist — a miss here means data corruption, not a legitimate 404.
@@ -92,6 +93,6 @@ export class GetLabOrderUseCase {
       r.file_url ? { ...r, file_url: this.mediaStorage.getSignedUrl(r.file_url, MEDIA_CONSTANTS.SIGNED_URL_TTL_SECONDS) } : r,
     );
 
-    return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails);
+    return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null);
   }
 }

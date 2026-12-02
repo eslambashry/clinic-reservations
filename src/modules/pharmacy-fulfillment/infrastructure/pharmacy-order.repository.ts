@@ -50,6 +50,18 @@ function cursorFilter(cursor: ListOrdersCursor | undefined, direction: 'asc' | '
 
 @Injectable()
 export class PharmacyOrderRepository {
+  /** Public organization names of assigned branches; one query per read page. */
+  async findBrandNamesByBranchIds(db: Prisma.TransactionClient, ids: readonly (string | null)[]): Promise<Map<string, string>> {
+    const branchIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    if (branchIds.length === 0) return new Map();
+
+    const rows = await db.pharmacyBranch.findMany({
+      where: { id: { in: branchIds } },
+      select: { id: true, pharmacy: { select: { brand_name: true } } },
+    });
+    return new Map(rows.map((row) => [row.id, row.pharmacy.brand_name]));
+  }
+
   /** Hold routing stable while reading/signing or reviewing the linked prescription. */
   async lockForPrescriptionAccess(db: Prisma.TransactionClient, id: string): Promise<void> {
     await db.$queryRaw`SELECT id FROM pharmacy_orders WHERE id = ${id}::uuid FOR UPDATE`;

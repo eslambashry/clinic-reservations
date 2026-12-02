@@ -22,11 +22,11 @@ const file = (name: string, kb: number) => ({ buffer: Buffer.alloc(1), originalN
 const order = (o: any = {}) => ({ id: 'order-abcdef', lab_branch_id: 'b1', version: 2, status: 'IN_ANALYSIS', patient_id: 'p', doctor_id: null, created_by_user_id: null, ...o });
 
 describe('RecordResultUseCase branches', () => {
-  it('404s for a missing / foreign order after uploading', async () => {
+  it('404s for a missing / foreign order before private storage is called', async () => {
     const { uc, m } = build();
     m.labOrders.findById.mockResolvedValue(order({ lab_branch_id: 'x' }));
     await expect(uc.execute('order-abcdef', { files: [file('a', 1)] }, actor)).rejects.toMatchObject({ httpStatus: 404 });
-    expect(m.storage.upload).toHaveBeenCalledWith(expect.anything(), { folder: 'lab-results/order-abcdef', isPrivate: true });
+    expect(m.storage.upload).not.toHaveBeenCalled();
   });
 
   it('422s when the order is not in analysis/results ready', async () => {
