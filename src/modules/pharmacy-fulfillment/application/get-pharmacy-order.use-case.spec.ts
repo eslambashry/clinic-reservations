@@ -2,7 +2,7 @@ import { GetPharmacyOrderUseCase } from './get-pharmacy-order.use-case';
 
 function setup() {
   const prisma = {} as any;
-  const pharmacyOrders = { findById: jest.fn() };
+  const pharmacyOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findById: jest.fn() };
   const getActiveRoleMembership = { execute: jest.fn(), executeByRoleMembershipId: jest.fn() };
   const getUserSummary = { execute: jest.fn() };
   const getPrescriptionSummary = { execute: jest.fn() };
@@ -52,6 +52,8 @@ describe('GetPharmacyOrderUseCase', () => {
     const result = await useCase.execute('order-1', patientActor);
 
     expect(result.patient).toEqual(patient);
+    expect(result.pharmacyName).toBe('Synthetic Pharmacy');
+    expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledWith(expect.anything(), ['branch-1']);
     expect(result.quote).toEqual({ totalPrice: '225.00', currency: 'EGP', estimatedReadyMinutes: 45, note: 'all available', quotedAt: '2026-08-29T10:05:00.000Z' });
     expect(result.rejection).toBeNull();
     expect(result.patientNote).toBe('Take with food');
@@ -100,6 +102,14 @@ describe('GetPharmacyOrderUseCase', () => {
     getPrescriptionSummary.execute.mockResolvedValue({ ...prescription, source: 'DOCTOR_ISSUED', doctorId: 'doctor-user-1' });
 
     await expect(useCase.execute('order-1', assistantActor)).rejects.toMatchObject({ httpStatus: 404 });
+  });
+
+  it('does not expose candidate names on an unassigned order', async () => {
+    const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ pharmacyName: null });
   });
 
   it('returns a null quote before one has been submitted', async () => {

@@ -33,7 +33,7 @@ function order(o: Record<string, any> = {}) {
 function deps() {
   return {
     prisma: {} as any,
-    labOrders: { findById: jest.fn(), findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() },
+    labOrders: { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Lab']])),  findById: jest.fn(), findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() },
     items: { findByOrderId: jest.fn().mockResolvedValue([]) },
     results: { findByOrderId: jest.fn().mockResolvedValue([]) },
     notes: { findByOrderId: jest.fn().mockResolvedValue([]) },

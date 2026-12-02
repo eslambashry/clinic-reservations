@@ -5,6 +5,7 @@ import { UserSummary } from '../../identity-auth/application/get-user-summary.us
 export interface PharmacyOrderDetail {
   id: string;
   status: string;
+  pharmacyName: string | null;
   fulfillmentType: string;
   createdAt: string;
   updatedAt: string;
@@ -37,10 +38,12 @@ export function buildPharmacyOrderDetail(
   patient: UserSummary,
   prescription: PrescriptionSummary,
   doctorName: string | null,
+  pharmacyName: string | null = null,
 ): PharmacyOrderDetail {
   return {
     id: order.id,
     status: order.status,
+    pharmacyName,
     fulfillmentType: order.fulfillment_type,
     createdAt: order.created_at.toISOString(),
     updatedAt: order.updated_at.toISOString(),
