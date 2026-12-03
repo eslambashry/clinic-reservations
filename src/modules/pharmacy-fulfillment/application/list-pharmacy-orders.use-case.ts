@@ -83,7 +83,10 @@ export class ListPharmacyOrdersUseCase {
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const last = pageRows[pageRows.length - 1];
 
-    const unassignedIds = actor.contextType === 'PATIENT'
+    // Only the patient or an already-scoped prescribing clinician can see
+    // the historical destination. A pharmacy's incoming queue cannot.
+    const canSeeRoutedNames = actor.contextType === 'PATIENT' || actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF';
+    const unassignedIds = canSeeRoutedNames
       ? pageRows.filter((order) => !order.pharmacy_branch_id).map((order) => order.id)
       : [];
     const [pharmacyNames, routedPharmacyNames] = await Promise.all([

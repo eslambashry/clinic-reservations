@@ -108,6 +108,15 @@ describe('ListPharmacyOrdersUseCase', () => {
     expect(pharmacyOrders.findForBranch).toHaveBeenCalledWith(expect.anything(), 'branch-1', expect.objectContaining({ limit: 21 }));
   });
 
+  it('does not expose or load routed names for the pharmacy branch incoming queue', async () => {
+    const { pharmacyOrders, getActiveRoleMembership, useCase } = setup();
+    getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue({ contextId: 'branch-1' });
+    pharmacyOrders.findForBranch.mockResolvedValue([{ ...row('incoming', '2026-08-29T10:00:00Z'), pharmacy_branch_id: null }]);
+    const result = await useCase.execute({}, staffActor);
+    expect(result.orders).toMatchObject([{ id: 'incoming', routedPharmacyName: null }]);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).not.toHaveBeenCalled();
+  });
+
   it('403s a PHARMACY_STAFF actor with no active branch assignment', async () => {
     const { getActiveRoleMembership, useCase } = setup();
     getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue(null);
@@ -136,15 +145,30 @@ describe('ListPharmacyOrdersUseCase', () => {
     expect(result.nextCursor).toBeNull();
   });
 
-  it('lists provider-originated pharmacy orders and scopes assistants to their own submissions', async () => {
-    const { pharmacyOrders, resolveDoctorScope, useCase } = setup();
-    pharmacyOrders.findForDoctor.mockResolvedValue([]);
+  it('returns the sole routed name only for pharmacy orders from the already-scoped doctor and assistant pages', async () => {
+    const { prisma, pharmacyOrders, resolveDoctorScope, useCase } = setup();
+    pharmacyOrders.findForDoctor
+      .mockResolvedValueOnce([
+        { ...row('doctor-visible-order', '2026-08-29T10:00:00Z'), pharmacy_branch_id: null },
+        { ...row('peek-order', '2026-08-29T09:00:00Z'), pharmacy_branch_id: null },
+      ])
+      .mockResolvedValueOnce([
+        { ...row('assistant-submitted-order', '2026-08-29T08:00:00Z'), pharmacy_branch_id: null },
+      ]);
+    pharmacyOrders.findSingleRoutedNamesByOrderIds
+      .mockResolvedValueOnce(new Map([['doctor-visible-order', 'Doctor Destination']]))
+      .mockResolvedValueOnce(new Map([['assistant-submitted-order', 'Assistant Destination']]));
 
-    await useCase.execute({}, doctorActor);
-    await useCase.execute({}, assistantActor);
+    const doctorResult = await useCase.execute({ limit: 1 }, doctorActor);
+    const assistantResult = await useCase.execute({}, assistantActor);
+
+    expect(doctorResult.orders).toMatchObject([{ id: 'doctor-visible-order', pharmacyName: null, routedPharmacyName: 'Doctor Destination' }]);
+    expect(assistantResult.orders).toMatchObject([{ id: 'assistant-submitted-order', pharmacyName: null, routedPharmacyName: 'Assistant Destination' }]);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenNthCalledWith(1, prisma, ['doctor-visible-order']);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenNthCalledWith(2, prisma, ['assistant-submitted-order']);
 
     expect(resolveDoctorScope.execute).toHaveBeenCalledWith(doctorActor);
-    expect(pharmacyOrders.findForDoctor).toHaveBeenNthCalledWith(1, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 21 }), undefined);
+    expect(pharmacyOrders.findForDoctor).toHaveBeenNthCalledWith(1, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 2 }), undefined);
     expect(pharmacyOrders.findForDoctor).toHaveBeenNthCalledWith(2, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 21 }), 'assistant-user-1');
   });
 });

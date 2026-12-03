@@ -62,7 +62,7 @@ export class GetPharmacyOrderUseCase {
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
       this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, [order.pharmacy_branch_id]),
-      isOwner && !order.pharmacy_branch_id
+      (isOwner || isOriginatingProvider) && !order.pharmacy_branch_id
         ? this.pharmacyOrders.findSingleRoutedNamesByOrderIds(this.prisma, [order.id])
         : Promise.resolve(new Map<string, string>()),
     ]);

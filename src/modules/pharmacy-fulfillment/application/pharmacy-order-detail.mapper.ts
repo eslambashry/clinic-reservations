@@ -7,7 +7,7 @@ export interface PharmacyOrderDetail {
   status: string;
   /** The currently assigned pharmacy after claim. */
   pharmacyName: string | null;
-  /** The sole recorded routing destination before claim, for the patient only; not an acceptance. */
+  /** The sole recorded routing destination before claim, visible to the patient and the authorized originating clinician; not an acceptance. */
   routedPharmacyName: string | null;
   fulfillmentType: string;
   createdAt: string;

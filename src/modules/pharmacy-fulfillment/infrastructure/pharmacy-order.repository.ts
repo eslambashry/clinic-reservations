@@ -73,7 +73,7 @@ export class PharmacyOrderRepository {
 
   /**
    * Routing is distinct from assignment. For already-authorized unassigned
-   * patient orders, return a public name only if all persisted broadcasts
+   * orders, return a public name only if all persisted broadcasts
    * went to one pharmacy organization (possibly through multiple branches).
    * Compare organization IDs, never potentially identical display names.
    * Historical declines/timeouts still prove where the order was sent.
