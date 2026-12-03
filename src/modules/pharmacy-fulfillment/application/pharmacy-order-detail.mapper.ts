@@ -5,7 +5,10 @@ import { UserSummary } from '../../identity-auth/application/get-user-summary.us
 export interface PharmacyOrderDetail {
   id: string;
   status: string;
+  /** The currently assigned pharmacy after claim. */
   pharmacyName: string | null;
+  /** The sole recorded routing destination before claim, for the patient only; not an acceptance. */
+  routedPharmacyName: string | null;
   fulfillmentType: string;
   createdAt: string;
   updatedAt: string;
@@ -39,11 +42,13 @@ export function buildPharmacyOrderDetail(
   prescription: PrescriptionSummary,
   doctorName: string | null,
   pharmacyName: string | null = null,
+  routedPharmacyName: string | null = null,
 ): PharmacyOrderDetail {
   return {
     id: order.id,
     status: order.status,
     pharmacyName,
+    routedPharmacyName,
     fulfillmentType: order.fulfillment_type,
     createdAt: order.created_at.toISOString(),
     updatedAt: order.updated_at.toISOString(),

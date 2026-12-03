@@ -7,6 +7,22 @@ const d = new Date('2026-01-01T00:00:00.000Z');
 describe('LabOrderRepository', () => {
   const repo = new LabOrderRepository();
 
+  it('uses a lab brand first, then uses an actual legal name if the brand is blank', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 'normal', laboratory: { brand_name: '  Synthetic Laboratory ', legal_name: 'Registered Lab' } },
+      { id: 'legacy', laboratory: { brand_name: '', legal_name: '  Registered Lab  ' } },
+      { id: 'missing-label', laboratory: { brand_name: ' ', legal_name: '' } },
+    ]);
+    const db = { labBranch: { findMany } } as any;
+    await expect(repo.findBrandNamesByBranchIds(db, ['normal', 'legacy', 'missing-label'])).resolves.toEqual(
+      new Map([['normal', 'Synthetic Laboratory'], ['legacy', 'Registered Lab']]),
+    );
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['normal', 'legacy', 'missing-label'] } },
+      select: { id: true, laboratory: { select: { brand_name: true, legal_name: true } } },
+    });
+  });
+
   it('create maps the input columns', async () => {
     const db = { labOrder: { create: jest.fn() } } as any;
     await repo.create(db, {

@@ -48,6 +48,10 @@ function cursorFilter(cursor: ListOrdersCursor | undefined, direction: 'asc' | '
     : [{ OR: [{ created_at: { lt: createdAt } }, { created_at: createdAt, id: { lt: cursor.id } }] }];
 }
 
+function publicPharmacyName(pharmacy: { brand_name: string; legal_name: string }): string {
+  return pharmacy.brand_name.trim() || pharmacy.legal_name.trim();
+}
+
 @Injectable()
 export class PharmacyOrderRepository {
   /** Public organization names of assigned branches; one query per read page. */
@@ -57,9 +61,53 @@ export class PharmacyOrderRepository {
 
     const rows = await db.pharmacyBranch.findMany({
       where: { id: { in: branchIds } },
-      select: { id: true, pharmacy: { select: { brand_name: true } } },
+      select: { id: true, pharmacy: { select: { brand_name: true, legal_name: true } } },
     });
-    return new Map(rows.map((row) => [row.id, row.pharmacy.brand_name]));
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      const name = publicPharmacyName(row.pharmacy);
+      if (name) names.set(row.id, name);
+    }
+    return names;
+  }
+
+  /**
+   * Routing is distinct from assignment. For already-authorized unassigned
+   * patient orders, return a public name only if all persisted broadcasts
+   * went to one pharmacy organization (possibly through multiple branches).
+   * Compare organization IDs, never potentially identical display names.
+   * Historical declines/timeouts still prove where the order was sent.
+   */
+  async findSingleRoutedNamesByOrderIds(db: Prisma.TransactionClient, ids: readonly string[]): Promise<Map<string, string>> {
+    const orderIds = [...new Set(ids)];
+    if (orderIds.length === 0) return new Map();
+
+    const routes = await db.pharmacyOrderBroadcast.findMany({
+      where: { pharmacy_order_id: { in: orderIds } },
+      select: {
+        pharmacy_order_id: true,
+        pharmacy_branch: {
+          select: { pharmacy_id: true, pharmacy: { select: { brand_name: true, legal_name: true } } },
+        },
+      },
+    });
+    const destinations = new Map<string, { id: string; name: string } | null>();
+    for (const route of routes) {
+      const orderId = route.pharmacy_order_id;
+      const branch = route.pharmacy_branch;
+      const previous = destinations.get(orderId);
+      if (previous === undefined) {
+        destinations.set(orderId, { id: branch.pharmacy_id, name: publicPharmacyName(branch.pharmacy) });
+      } else if (previous !== null && previous.id !== branch.pharmacy_id) {
+        destinations.set(orderId, null);
+      }
+    }
+
+    const names = new Map<string, string>();
+    for (const [id, destination] of destinations) {
+      if (destination?.name) names.set(id, destination.name);
+    }
+    return names;
   }
 
   /** Hold routing stable while reading/signing or reviewing the linked prescription. */

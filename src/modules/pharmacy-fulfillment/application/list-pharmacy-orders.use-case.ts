@@ -83,9 +83,21 @@ export class ListPharmacyOrdersUseCase {
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const last = pageRows[pageRows.length - 1];
 
-    const pharmacyNames = await this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, pageRows.map((order) => order.pharmacy_branch_id));
+    const unassignedIds = actor.contextType === 'PATIENT'
+      ? pageRows.filter((order) => !order.pharmacy_branch_id).map((order) => order.id)
+      : [];
+    const [pharmacyNames, routedPharmacyNames] = await Promise.all([
+      this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, pageRows.map((order) => order.pharmacy_branch_id)),
+      unassignedIds.length
+        ? this.pharmacyOrders.findSingleRoutedNamesByOrderIds(this.prisma, unassignedIds)
+        : Promise.resolve(new Map<string, string>()),
+    ]);
     const orders = await Promise.all(pageRows.map((order) =>
-      this.enrich(order, order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null),
+      this.enrich(
+        order,
+        order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null,
+        routedPharmacyNames.get(order.id) ?? null,
+      ),
     ));
 
     return {
@@ -94,7 +106,7 @@ export class ListPharmacyOrdersUseCase {
     };
   }
 
-  private async enrich(order: PharmacyOrder, pharmacyName: string | null): Promise<PharmacyOrderDetail> {
+  private async enrich(order: PharmacyOrder, pharmacyName: string | null, routedPharmacyName: string | null): Promise<PharmacyOrderDetail> {
     const [patient, prescription] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
@@ -110,6 +122,6 @@ export class ListPharmacyOrdersUseCase {
       doctorName = doctor ? [doctor.firstName, doctor.lastName].filter(Boolean).join(' ') || null : null;
     }
 
-    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName);
+    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName, routedPharmacyName);
   }
 }

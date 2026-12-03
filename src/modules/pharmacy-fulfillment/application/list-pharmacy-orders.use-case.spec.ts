@@ -5,7 +5,7 @@ const prescription = { id: 'presc-1', source: 'PATIENT_UPLOADED', status: 'ACCEP
 
 function setup() {
   const prisma = {} as any;
-  const pharmacyOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn(), findForBranch: jest.fn(), findForDoctor: jest.fn() };
+  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn(), findForBranch: jest.fn(), findForDoctor: jest.fn() };
   const getActiveRoleMembership = { executeByRoleMembershipId: jest.fn() };
   const getUserSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const getPrescriptionSummary = { execute: jest.fn().mockResolvedValue(prescription) };
@@ -75,6 +75,27 @@ describe('ListPharmacyOrdersUseCase', () => {
     ]);
     expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledTimes(1);
     expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledWith(prisma, ['branch-1', null]);
+  });
+
+  it('returns an unassigned order single destination only from the authorized patient page', async () => {
+    const { pharmacyOrders, prisma, useCase } = setup();
+    pharmacyOrders.findForPatient.mockResolvedValue([
+      { ...row('assigned', '2026-08-29T10:00:00Z'), pharmacy_branch_id: 'branch-1' },
+      { ...row('single', '2026-08-29T09:00:00Z'), pharmacy_branch_id: null },
+      { ...row('ambiguous', '2026-08-29T08:00:00Z'), pharmacy_branch_id: null },
+      { ...row('next-page', '2026-08-29T07:00:00Z'), pharmacy_branch_id: null },
+    ]);
+    pharmacyOrders.findSingleRoutedNamesByOrderIds.mockResolvedValue(new Map([['single', 'Synthetic Destination']]));
+
+    const result = await useCase.execute({ limit: 3 }, patientActor);
+
+    expect(result.orders).toMatchObject([
+      { id: 'assigned', pharmacyName: 'Synthetic Pharmacy', routedPharmacyName: null },
+      { id: 'single', pharmacyName: null, routedPharmacyName: 'Synthetic Destination' },
+      { id: 'ambiguous', pharmacyName: null, routedPharmacyName: null },
+    ]);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenCalledTimes(1);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenCalledWith(prisma, ['single', 'ambiguous']);
   });
 
   it("lists the caller's branch queue for a PHARMACY_STAFF actor", async () => {

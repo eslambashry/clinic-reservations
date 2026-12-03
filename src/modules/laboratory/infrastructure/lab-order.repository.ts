@@ -59,9 +59,14 @@ export class LabOrderRepository {
 
     const rows = await db.labBranch.findMany({
       where: { id: { in: branchIds } },
-      select: { id: true, laboratory: { select: { brand_name: true } } },
+      select: { id: true, laboratory: { select: { brand_name: true, legal_name: true } } },
     });
-    return new Map(rows.map((row) => [row.id, row.laboratory.brand_name]));
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      const name = row.laboratory.brand_name.trim() || row.laboratory.legal_name.trim();
+      if (name) names.set(row.id, name);
+    }
+    return names;
   }
 
   create(db: Prisma.TransactionClient, input: NewLabOrder): Promise<LabOrder> {

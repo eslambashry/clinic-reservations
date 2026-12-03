@@ -13,7 +13,7 @@ function row(id: string, createdAt: string) {
 }
 
 function setup() {
-  const pharmacyOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn().mockResolvedValue([]), findForBranch: jest.fn().mockResolvedValue([]), findForDoctor: jest.fn().mockResolvedValue([]) };
+  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn().mockResolvedValue([]), findForBranch: jest.fn().mockResolvedValue([]), findForDoctor: jest.fn().mockResolvedValue([]) };
   const membership = { executeByRoleMembershipId: jest.fn() };
   const userSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const rxSummary = { execute: jest.fn().mockResolvedValue(prescription) };
