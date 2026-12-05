@@ -54,10 +54,11 @@ describe('PharmacyOrderRepository', () => {
 
   it('findForBranch / Patient / Doctor build optional filters', async () => {
     const db = makeDb();
+    db.pharmacyOrder.findMany.mockResolvedValue([]);
     await repo.findForBranch(db, 'b', { limit: 5, sortDirection: 'asc' });
     await repo.findForBranch(db, 'b', { limit: 5, sortDirection: 'desc', status: 'RECEIVED' as any, cursor });
     expect(db.pharmacyOrder.findMany.mock.calls[0][0].where.AND).toHaveLength(1);
-    expect(db.pharmacyOrder.findMany.mock.calls[1][0].where.AND).toHaveLength(3);
+    expect(db.pharmacyOrder.findMany.mock.calls[1][0].where.AND).toHaveLength(2);
     await repo.findForPatient(db, 'p', { limit: 5, sortDirection: 'asc', cursor });
     await repo.findForPatient(db, 'p', { limit: 5, sortDirection: 'desc', status: 'RECEIVED' as any });
     expect(db.pharmacyOrder.findMany.mock.calls[2][0].where.AND).toHaveLength(2);
@@ -66,6 +67,31 @@ describe('PharmacyOrderRepository', () => {
     await repo.findForDoctor(db, 'd', { limit: 5, sortDirection: 'desc', status: 'RECEIVED' as any, cursor }, 'creator');
     expect(db.pharmacyOrder.findMany.mock.calls[4][0].where.AND).toHaveLength(1);
     expect(db.pharmacyOrder.findMany.mock.calls[5][0].where.AND).toHaveLength(4);
+  });
+
+  it('returns local decline history only through the addressed pharmacy branch', async () => {
+    const db = makeDb();
+    db.pharmacyOrder.findMany.mockResolvedValue([{ id: 'o', status: 'RECEIVED', pharmacy_branch_id: null, broadcasts: [{ response: 'DECLINED' }] }]);
+    await expect(repo.findForBranch(db, 'b', { limit: 5, sortDirection: 'desc', status: 'REJECTED' }))
+      .resolves.toEqual([{ id: 'o', status: 'REJECTED', pharmacy_branch_id: null }]);
+    expect(db.pharmacyOrder.findMany.mock.calls[0][0].where.AND[0].OR).toEqual([
+      { pharmacy_branch_id: 'b', status: 'REJECTED' },
+      { status: { in: ['RECEIVED', 'REJECTED'] }, pharmacy_branch_id: null, broadcasts: { some: { pharmacy_branch_id: 'b', response: 'DECLINED' } } },
+    ]);
+    await repo.findForBranch(db, 'b', { limit: 5, sortDirection: 'desc', status: 'CANCELLED' });
+    expect(db.pharmacyOrder.findMany.mock.calls[1][0].where.AND[0].OR).toContainEqual({
+      status: 'CANCELLED', pharmacy_branch_id: null, broadcasts: { some: { pharmacy_branch_id: 'b' } },
+    });
+  });
+
+  it('will not close an order with a pending or non-declined recipient', async () => {
+    const db = makeDb();
+    db.pharmacyOrder.updateMany.mockResolvedValue({ count: 0 });
+    await expect(repo.closeIfEveryBranchDeclined(db, 'o')).resolves.toBe(false);
+    expect(db.pharmacyOrder.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'o', status: 'RECEIVED', pharmacy_branch_id: null,
+      broadcasts: { some: { response: 'DECLINED' }, none: { OR: [{ response: null }, { response: { not: 'DECLINED' } }] } },
+    });
   });
 
   it('findAllForBranch is unpaginated', async () => {

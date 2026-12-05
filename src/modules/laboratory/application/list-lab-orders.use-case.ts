@@ -18,6 +18,7 @@ import { ListOrdersCursor, LabOrderRepository } from '../infrastructure/lab-orde
 import { LabResultRepository } from '../infrastructure/lab-result.repository';
 
 export interface ListLabOrdersInput {
+  patientId?: string;
   status?: LabOrderStatus;
   sort?: 'createdAt:asc' | 'createdAt:desc';
   cursor?: string;
@@ -72,7 +73,7 @@ export class ListLabOrdersUseCase {
       rows = await this.labOrders.findForBranch(this.prisma, membership.contextId, page);
     } else if (actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF') {
       const scope = await this.resolveDoctorScope.execute(actor);
-      rows = await this.labOrders.findByDoctorId(this.prisma, scope.doctorUserId, page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
+      rows = await this.labOrders.findByDoctorId(this.prisma, scope.doctorUserId, input.patientId ? { ...page, patientId: input.patientId } : page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
     } else {
       throw new ForbiddenError('FORBIDDEN', 'صلاحيات حسابك لا تسمح بعرض طلبات التحاليل.');
     }

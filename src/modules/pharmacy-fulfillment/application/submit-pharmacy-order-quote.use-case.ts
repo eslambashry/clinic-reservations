@@ -90,7 +90,9 @@ export class SubmitPharmacyOrderQuoteUseCase {
         if (!claimed) {
           throw new ConflictError('ORDER_ALREADY_CLAIMED', 'استلم فرع صيدلية آخر هذا الطلب قبلك.');
         }
-        await this.broadcasts.markResponded(tx, broadcast.id, 'ACCEPTED');
+        if (!(await this.broadcasts.markResponded(tx, broadcast.id, 'ACCEPTED'))) {
+          throw new ConflictError('BROADCAST_ALREADY_RESPONDED', 'سبق لهذا الفرع الرد على هذا الطلب.');
+        }
         // Claim and quote happen in this one transaction. The final quoted
         // notice is the patient-facing event; emitting the intermediate
         // accepted notice here caused two near-simultaneous pushes.

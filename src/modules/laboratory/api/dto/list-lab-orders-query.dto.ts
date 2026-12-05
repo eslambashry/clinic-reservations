@@ -1,10 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { LabOrderStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 
 /** `GET /lab-orders` — mirrors `ListPharmacyOrdersQueryDto` exactly. */
 export class ListLabOrdersQueryDto {
+  @ApiPropertyOptional({ description: 'Only narrows the existing clinician scope', format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  patientId?: string;
+
   @ApiPropertyOptional({ enum: LabOrderStatus })
   @IsOptional()
   @IsEnum(LabOrderStatus)

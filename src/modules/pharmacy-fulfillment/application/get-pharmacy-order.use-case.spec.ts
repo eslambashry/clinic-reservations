@@ -2,7 +2,7 @@ import { GetPharmacyOrderUseCase } from './get-pharmacy-order.use-case';
 
 function setup() {
   const prisma = {} as any;
-  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findById: jest.fn() };
+  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findById: jest.fn(), findUnassignedTerminalForBranch: jest.fn().mockResolvedValue(null) };
   const getActiveRoleMembership = { execute: jest.fn(), executeByRoleMembershipId: jest.fn() };
   const getUserSummary = { execute: jest.fn() };
   const getPrescriptionSummary = { execute: jest.fn() };
@@ -79,6 +79,20 @@ describe('GetPharmacyOrderUseCase', () => {
     getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue({ roleMembershipId: 'm-2', contextId: 'other-branch' });
 
     await expect(useCase.execute('order-1', staffActor)).rejects.toMatchObject({ httpStatus: 404 });
+  });
+
+  it('returns local decline history only for the branch that received it', async () => {
+    const { pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    const unassigned = { ...order, pharmacy_branch_id: null, status: 'RECEIVED', total_price: null, staff_note: null };
+    pharmacyOrders.findById.mockResolvedValue(unassigned);
+    getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue({ contextId: 'branch-1' });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', staffActor)).rejects.toMatchObject({ httpStatus: 404 });
+    pharmacyOrders.findUnassignedTerminalForBranch.mockResolvedValue(unassigned);
+    await expect(useCase.execute('order-1', staffActor)).resolves.toMatchObject({ status: 'REJECTED', quote: null, patientNote: null, prescription: { images: [] } });
+    expect(pharmacyOrders.findUnassignedTerminalForBranch).toHaveBeenCalledWith(expect.anything(), 'order-1', 'branch-1');
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ status: 'RECEIVED' });
   });
 
   it('404s for a patient who does not own the order', async () => {

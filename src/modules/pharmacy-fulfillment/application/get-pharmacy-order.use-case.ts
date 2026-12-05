@@ -36,16 +36,26 @@ export class GetPharmacyOrderUseCase {
   ) {}
 
   async execute(pharmacyOrderId: string, actor: AccessTokenPayload): Promise<PharmacyOrderDetail> {
-    const order = await this.pharmacyOrders.findById(this.prisma, pharmacyOrderId);
+    let order = await this.pharmacyOrders.findById(this.prisma, pharmacyOrderId);
     if (!order) {
       throw new NotFoundError('PharmacyOrder', pharmacyOrderId);
     }
 
     const isOwner = actor.contextType === 'PATIENT' && order.patient_id === actor.sub;
     let isAssignedStaff = false;
+    let branchHistoryOnly = false;
     if (!isOwner && actor.contextType === 'PHARMACY_STAFF') {
       const membership = await this.getActiveRoleMembership.executeByRoleMembershipId(actor.roleMembershipId, 'PHARMACY_STAFF');
-      isAssignedStaff = membership?.contextId !== null && membership?.contextId === order.pharmacy_branch_id;
+      isAssignedStaff = Boolean(membership?.contextId && membership.contextId === order.pharmacy_branch_id);
+      if (!isAssignedStaff && membership?.contextId && !order.pharmacy_branch_id) {
+        const history = await this.pharmacyOrders.findUnassignedTerminalForBranch(this.prisma, pharmacyOrderId, membership.contextId);
+        if (history) {
+          // Use the scoped snapshot, not the earlier unscoped read.
+          order = history;
+          isAssignedStaff = true;
+          branchHistoryOnly = true;
+        }
+      }
     }
     let isOriginatingProvider = false;
     if (!isOwner && !isAssignedStaff && (actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF')) {
@@ -79,6 +89,7 @@ export class GetPharmacyOrderUseCase {
     }
 
     const pharmacyName = order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null;
-    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName, routedPharmacyNames.get(order.id) ?? null);
+    const visibleOrder = branchHistoryOnly && order.status === 'RECEIVED' ? { ...order, status: 'REJECTED' as const } : order;
+    return buildPharmacyOrderDetail(visibleOrder, patient, prescription, doctorName, pharmacyName, routedPharmacyNames.get(order.id) ?? null, branchHistoryOnly);
   }
 }

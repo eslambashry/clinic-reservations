@@ -35,6 +35,7 @@ export interface ListOrdersPage {
   limit: number;
   sortDirection: 'asc' | 'desc';
   status?: PharmacyOrderStatus;
+  patientId?: string;
 }
 
 /** Keyset cursor filter, direction-aware — factored out so both list queries below build it identically. */
@@ -114,6 +115,35 @@ export class PharmacyOrderRepository {
   async lockForPrescriptionAccess(db: Prisma.TransactionClient, id: string): Promise<void> {
     await db.$queryRaw`SELECT id FROM pharmacy_orders WHERE id = ${id}::uuid FOR UPDATE`;
   }
+  /** Terminal broadcast history without access to another branch's claimed work. */
+  findUnassignedTerminalForBranch(db: Prisma.TransactionClient, id: string, branchId: string): Promise<PharmacyOrder | null> {
+    return db.pharmacyOrder.findFirst({
+      where: {
+        id,
+        pharmacy_branch_id: null,
+        OR: [
+          { status: 'CANCELLED', broadcasts: { some: { pharmacy_branch_id: branchId } } },
+          { status: { in: ['RECEIVED', 'REJECTED'] }, broadcasts: { some: { pharmacy_branch_id: branchId, response: 'DECLINED' } } },
+        ],
+      },
+    });
+  }
+
+  /** The caller holds the order row lock and has recorded this branch's decline. */
+  async closeIfEveryBranchDeclined(db: Prisma.TransactionClient, id: string): Promise<boolean> {
+    const result = await db.pharmacyOrder.updateMany({
+      where: {
+        id, status: 'RECEIVED', pharmacy_branch_id: null,
+        broadcasts: {
+          some: { response: 'DECLINED' },
+          none: { OR: [{ response: null }, { response: { not: 'DECLINED' } }] },
+        },
+      },
+      data: { status: 'REJECTED', rejected_at: new Date(), version: { increment: 1 } },
+    });
+    return result.count === 1;
+  }
+
   create(db: Prisma.TransactionClient, input: NewPharmacyOrder): Promise<PharmacyOrder> {
     return db.pharmacyOrder.create({
       data: {
@@ -148,7 +178,10 @@ export class PharmacyOrderRepository {
    */
   async claimForBranch(db: Prisma.TransactionClient, id: string, currentVersion: number, branchId: string): Promise<boolean> {
     const result = await db.pharmacyOrder.updateMany({
-      where: { id, version: currentVersion, pharmacy_branch_id: null },
+      where: {
+        id, version: currentVersion, pharmacy_branch_id: null, status: 'RECEIVED',
+        broadcasts: { some: { pharmacy_branch_id: branchId, response: null } },
+      },
       data: { pharmacy_branch_id: branchId, status: 'UNDER_REVIEW', version: { increment: 1 } },
     });
     return result.count === 1;
@@ -189,23 +222,40 @@ export class PharmacyOrderRepository {
    * Keyset-paginated on (created_at, id), same convention as
    * `ListPrescriptionsUseCase`.
    */
-  findForBranch(db: Prisma.TransactionClient, branchId: string, page: ListOrdersPage): Promise<PharmacyOrder[]> {
-    return db.pharmacyOrder.findMany({
+  async findForBranch(db: Prisma.TransactionClient, branchId: string, page: ListOrdersPage): Promise<PharmacyOrder[]> {
+    const declined = { pharmacy_branch_id: branchId, response: 'DECLINED' } as const;
+    const received = { pharmacy_branch_id: branchId, response: null };
+    const addressed = { pharmacy_branch_id: branchId };
+    const assigned: Prisma.PharmacyOrderWhereInput = {
+      pharmacy_branch_id: branchId,
+      ...(page.status ? { status: page.status } : {}),
+    };
+    const visible: Prisma.PharmacyOrderWhereInput[] = [assigned];
+    if (!page.status || page.status === 'RECEIVED') {
+      visible.push({ status: 'RECEIVED', pharmacy_branch_id: null, broadcasts: { some: received } });
+    }
+    if (!page.status || page.status === 'REJECTED') {
+      visible.push({ status: { in: ['RECEIVED', 'REJECTED'] }, pharmacy_branch_id: null, broadcasts: { some: declined } });
+    }
+    if (!page.status || page.status === 'CANCELLED') {
+      visible.push({ status: 'CANCELLED', pharmacy_branch_id: null, broadcasts: { some: addressed } });
+    }
+    const rows = await db.pharmacyOrder.findMany({
       where: {
         AND: [
-          {
-            OR: [
-              { pharmacy_branch_id: branchId },
-              { status: 'RECEIVED', pharmacy_branch_id: null, broadcasts: { some: { pharmacy_branch_id: branchId, response: null } } },
-            ],
-          },
-          ...(page.status ? [{ status: page.status }] : []),
+          { OR: visible },
           ...cursorFilter(page.cursor, page.sortDirection),
         ],
       },
       orderBy: [{ created_at: page.sortDirection }, { id: page.sortDirection }],
       take: page.limit,
+      include: { broadcasts: { where: addressed, select: { response: true } } },
     });
+    return rows.map(({ broadcasts, ...order }) =>
+      order.status === 'RECEIVED' && order.pharmacy_branch_id === null && broadcasts.some((b) => b.response === 'DECLINED')
+        ? { ...order, status: 'REJECTED' }
+        : order,
+    );
   }
 
   /** The patient's own orders — no cross-patient visibility, same convention as appointments' own list endpoint. */
@@ -226,6 +276,7 @@ export class PharmacyOrderRepository {
         AND: [
           { prescription: { doctor_id: doctorUserId } },
           ...(createdByUserId ? [{ created_by_user_id: createdByUserId }] : []),
+          ...(page.patientId ? [{ patient_id: page.patientId }] : []),
           ...(page.status ? [{ status: page.status }] : []),
           ...cursorFilter(page.cursor, page.sortDirection),
         ],

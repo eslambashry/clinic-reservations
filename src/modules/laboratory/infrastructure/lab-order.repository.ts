@@ -37,6 +37,7 @@ export interface ListOrdersPage {
   limit: number;
   sortDirection: 'asc' | 'desc';
   status?: LabOrderStatus;
+  patientId?: string;
 }
 
 /** Keyset cursor filter, direction-aware — mirrors `PharmacyOrderRepository`'s own helper exactly. */
@@ -100,6 +101,7 @@ export class LabOrderRepository {
         AND: [
           { doctor_id: doctorUserId },
           ...(createdByUserId ? [{ created_by_user_id: createdByUserId }] : []),
+          ...(page.patientId ? [{ patient_id: page.patientId }] : []),
           ...(page.status ? [{ status: page.status }] : []),
           ...cursorFilter(page.cursor, page.sortDirection),
         ],

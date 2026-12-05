@@ -43,6 +43,7 @@ export function buildPharmacyOrderDetail(
   doctorName: string | null,
   pharmacyName: string | null = null,
   routedPharmacyName: string | null = null,
+  branchHistoryOnly = false,
 ): PharmacyOrderDetail {
   return {
     id: order.id,
@@ -59,10 +60,10 @@ export function buildPharmacyOrderDetail(
       status: prescription.status,
       expiresAt: prescription.expiresAt,
       doctorName,
-      images: prescription.images,
+      images: branchHistoryOnly ? [] : prescription.images,
     },
     quote:
-      order.total_price && order.currency && order.quoted_at
+      !branchHistoryOnly && order.total_price && order.currency && order.quoted_at
         ? {
             // `.toFixed(2)`, not `.toString()` (2026-08-29 production-readiness
             // pass, found via real-Postgres integration testing, not unit
@@ -79,10 +80,10 @@ export function buildPharmacyOrderDetail(
             quotedAt: order.quoted_at.toISOString(),
           }
         : null,
-    patientNote: prescription.notes,
-    staffNote: order.staff_note,
+    patientNote: branchHistoryOnly ? null : prescription.notes,
+    staffNote: branchHistoryOnly ? null : order.staff_note,
     rejection:
-      order.rejection_reason && order.rejected_at
+      !branchHistoryOnly && order.rejection_reason && order.rejected_at
         ? { reason: order.rejection_reason, note: order.rejection_note, at: order.rejected_at.toISOString() }
         : null,
   };
