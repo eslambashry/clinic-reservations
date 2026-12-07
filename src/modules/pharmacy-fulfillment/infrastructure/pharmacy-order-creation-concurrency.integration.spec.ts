@@ -30,6 +30,8 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
   let doctor: AccessTokenPayload;
   let assistant: AccessTokenPayload;
   let branchId: string;
+  let otherBranchId: string;
+  let outsiderId: string;
   let pharmacyId: string;
   let addressId: string;
 
@@ -51,6 +53,13 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
     pharmacyId = pharmacy.id;
     const branch = await prisma.pharmacyBranch.create({ data: { pharmacy_id: pharmacyId, address_id: addressId, phone: '+201000000000', iana_timezone: 'Africa/Cairo', status: 'VERIFIED' } });
     branchId = branch.id;
+    for (const label of ['recipient', 'outsider']) {
+      const entry = await prisma.pharmacyBranch.create({ data: {
+        pharmacy_id: pharmacyId, address_id: addressId, phone: label, iana_timezone: 'Africa/Cairo', status: 'VERIFIED',
+      } });
+      if (label === 'recipient') otherBranchId = entry.id;
+      else outsiderId = entry.id;
+    }
   });
 
   afterAll(async () => {
@@ -65,7 +74,7 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
     await prisma.prescription.deleteMany({ where: { id: { in: prescriptionIds } } });
     await prisma.roleMembership.deleteMany({ where: { user_id: { in: userIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
-    if (branchId) await prisma.pharmacyBranch.delete({ where: { id: branchId } });
+    await prisma.pharmacyBranch.deleteMany({ where: { id: { in: [branchId, otherBranchId, outsiderId].filter(Boolean) } } });
     if (pharmacyId) await prisma.pharmacy.delete({ where: { id: pharmacyId } });
     if (addressId) await prisma.address.delete({ where: { id: addressId } });
     await prisma.$disconnect();
@@ -92,7 +101,7 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
 
   async function verifySideEffects(id: string, expectedOrders: number) {
     const orders = await prisma.pharmacyOrder.findMany({ where: { prescription_id: id } });
-    expect(orders.filter((order) => !['REJECTED', 'FULFILLED'].includes(order.status))).toHaveLength(expectedOrders);
+    expect(orders.filter((order) => !['REJECTED', 'FULFILLED', 'CANCELLED'].includes(order.status))).toHaveLength(expectedOrders);
     const ids = orders.map((order) => order.id);
     expect(await prisma.pharmacyOrderItem.count({ where: { pharmacy_order_id: { in: ids } } })).toBe(expectedOrders);
     expect(await prisma.pharmacyOrderBroadcast.count({ where: { pharmacy_order_id: { in: ids } } })).toBe(expectedOrders);
@@ -156,7 +165,7 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
     await verifySideEffects(id, 1);
   }, 20000);
 
-  it.each(Object.values(PharmacyOrderStatus).filter((status) => !['REJECTED', 'FULFILLED'].includes(status)))('rejects older active %s even when the newest order is terminal', async (status) => {
+  it.each(Object.values(PharmacyOrderStatus).filter((status) => !['REJECTED', 'FULFILLED', 'CANCELLED'].includes(status)))('rejects older active %s even when the newest order is terminal', async (status) => {
     const id = await prescription();
     await prisma.pharmacyOrder.createMany({ data: [
       { prescription_id: id, patient_id: patient.sub, fulfillment_type: 'PICKUP', status, created_at: new Date('2026-01-01T00:00:00Z') },
@@ -167,7 +176,38 @@ describe('one active pharmacy order per prescription (real PostgreSQL)', () => {
     expect(await prisma.pharmacyOrder.count({ where: { prescription_id: id } })).toBe(2);
   });
 
-  it.each(['REJECTED', 'FULFILLED'] as PharmacyOrderStatus[])('allows reordering after the previous order is %s', async (status) => {
+  it('keeps terminal history, closes only after all recipients decline, and scopes clinician lists', async () => {
+    const repo = new PharmacyOrderRepository();
+    const broadcast = new PharmacyOrderBroadcastRepository();
+    const id = await prescription();
+    const order = await repo.create(prisma, { prescriptionId: id, patientId: patient.sub, fulfillmentType: 'PICKUP' });
+    await broadcast.createMany(prisma, order.id, [branchId, otherBranchId]);
+    const decline = async (target: string) => prisma.$transaction(async tx => {
+      await repo.lockForPrescriptionAccess(tx, order.id);
+      const route = await broadcast.findByOrderAndBranch(tx, order.id, target);
+      expect(await broadcast.markResponded(tx, route!.id, 'DECLINED')).toBe(true);
+      return repo.closeIfEveryBranchDeclined(tx, order.id);
+    });
+    const page = { limit: 20, sortDirection: 'desc' as const };
+    expect(await decline(branchId)).toBe(false);
+    expect(await repo.findForBranch(prisma, branchId, { ...page, status: 'REJECTED' })).toMatchObject([{ id: order.id, status: 'REJECTED' }]);
+    expect(await repo.findForBranch(prisma, otherBranchId, { ...page, status: 'RECEIVED' })).toMatchObject([{ id: order.id, status: 'RECEIVED' }]);
+    expect(await repo.findForBranch(prisma, outsiderId, page)).toEqual([]);
+    expect((await repo.findById(prisma, order.id))?.status).toBe('RECEIVED');
+    expect(await decline(otherBranchId)).toBe(true);
+    expect(await repo.findForPatient(prisma, patient.sub, { ...page, status: 'REJECTED' })).toEqual(expect.arrayContaining([expect.objectContaining({ id: order.id })]));
+    expect(await repo.findForDoctor(prisma, doctor.sub, { ...page, patientId: patient.sub, status: 'REJECTED' })).toEqual(expect.arrayContaining([expect.objectContaining({ id: order.id })]));
+    expect(await repo.findForDoctor(prisma, doctor.sub, { ...page, patientId: assistant.sub })).toEqual([]);
+    expect(await repo.findActiveByPrescriptionId(prisma, id)).toBeNull();
+    const cancelled = await repo.create(prisma, { prescriptionId: id, patientId: patient.sub, fulfillmentType: 'PICKUP' });
+    await broadcast.createMany(prisma, cancelled.id, [branchId]);
+    await repo.setStatus(prisma, cancelled.id, cancelled.version, 'CANCELLED');
+    expect(await repo.findForBranch(prisma, branchId, { ...page, status: 'CANCELLED' })).toMatchObject([{ id: cancelled.id, status: 'CANCELLED' }]);
+    expect(await repo.findUnassignedTerminalForBranch(prisma, cancelled.id, outsiderId)).toBeNull();
+    expect(await repo.findActiveByPrescriptionId(prisma, id)).toBeNull();
+  });
+
+  it.each(['REJECTED', 'FULFILLED', 'CANCELLED'] as PharmacyOrderStatus[])('allows reordering after the previous order is %s', async (status) => {
     const id = await prescription();
     await prisma.pharmacyOrder.create({ data: { prescription_id: id, patient_id: patient.sub, fulfillment_type: 'PICKUP', status } });
     await expect(useCase().execute({ prescriptionId: id, fulfillmentType: 'PICKUP', pharmacyBranchId: branchId }, patient)).resolves.toMatchObject({ status: 'RECEIVED' });

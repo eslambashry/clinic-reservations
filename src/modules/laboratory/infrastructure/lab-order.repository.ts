@@ -37,6 +37,7 @@ export interface ListOrdersPage {
   limit: number;
   sortDirection: 'asc' | 'desc';
   status?: LabOrderStatus;
+  patientId?: string;
 }
 
 /** Keyset cursor filter, direction-aware — mirrors `PharmacyOrderRepository`'s own helper exactly. */
@@ -59,9 +60,14 @@ export class LabOrderRepository {
 
     const rows = await db.labBranch.findMany({
       where: { id: { in: branchIds } },
-      select: { id: true, laboratory: { select: { brand_name: true } } },
+      select: { id: true, laboratory: { select: { brand_name: true, legal_name: true } } },
     });
-    return new Map(rows.map((row) => [row.id, row.laboratory.brand_name]));
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      const name = row.laboratory.brand_name.trim() || row.laboratory.legal_name.trim();
+      if (name) names.set(row.id, name);
+    }
+    return names;
   }
 
   create(db: Prisma.TransactionClient, input: NewLabOrder): Promise<LabOrder> {
@@ -95,6 +101,7 @@ export class LabOrderRepository {
         AND: [
           { doctor_id: doctorUserId },
           ...(createdByUserId ? [{ created_by_user_id: createdByUserId }] : []),
+          ...(page.patientId ? [{ patient_id: page.patientId }] : []),
           ...(page.status ? [{ status: page.status }] : []),
           ...cursorFilter(page.cursor, page.sortDirection),
         ],

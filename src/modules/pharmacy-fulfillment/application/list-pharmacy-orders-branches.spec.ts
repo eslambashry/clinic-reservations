@@ -13,7 +13,7 @@ function row(id: string, createdAt: string) {
 }
 
 function setup() {
-  const pharmacyOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn().mockResolvedValue([]), findForBranch: jest.fn().mockResolvedValue([]), findForDoctor: jest.fn().mockResolvedValue([]) };
+  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findForPatient: jest.fn().mockResolvedValue([]), findForBranch: jest.fn().mockResolvedValue([]), findForDoctor: jest.fn().mockResolvedValue([]) };
   const membership = { executeByRoleMembershipId: jest.fn() };
   const userSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const rxSummary = { execute: jest.fn().mockResolvedValue(prescription) };
@@ -52,8 +52,10 @@ describe('ListPharmacyOrdersUseCase additional branches', () => {
 
   it('scopes doctor listing without creator filter and assistants to their own submissions', async () => {
     const { pharmacyOrders, useCase } = setup();
-    await useCase.execute({}, { sub: 'doc', contextType: 'DOCTOR' } as any);
-    expect(pharmacyOrders.findForDoctor).toHaveBeenLastCalledWith(expect.anything(), 'doc', expect.anything(), undefined);
+    await useCase.execute({ patientId: 'selected-patient', status: 'CANCELLED' }, { sub: 'doc', contextType: 'DOCTOR' } as any);
+    expect(pharmacyOrders.findForDoctor).toHaveBeenLastCalledWith(expect.anything(), 'doc', expect.objectContaining({
+      patientId: 'selected-patient', status: 'CANCELLED',
+    }), undefined);
     await useCase.execute({}, { sub: 'asst', contextType: 'CLINIC_STAFF' } as any);
     expect(pharmacyOrders.findForDoctor).toHaveBeenLastCalledWith(expect.anything(), 'doc', expect.anything(), 'asst');
   });

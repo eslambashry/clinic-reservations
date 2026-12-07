@@ -1,5 +1,7 @@
 # pharmacy-fulfillment
 
+**2026-12-05 — order history:** Assigned cancelled or rejected orders stay in branch history. A branch-specific decline appears as rejected to the addressed branch while unclaimed; if every route explicitly declines, the unclaimed order closes as rejected globally. Pending or accepted routes are not treated as declines. Cancelled orders do not block a new order from the prescription. Clinician listing accepts optional patientId to narrow the existing scope before paging.
+
 **2026-10-03 — active-order creation is serialized per prescription.** Patient, doctor and authorized assistant submissions acquire the same prescription row lock through the exported prescription application service before checking for an active order. The check covers every existing order whose status is not `REJECTED` or `FULFILLED`, including an older active row behind a newer terminal row. A losing concurrent create returns `409 PHARMACY_ORDER_ALREADY_EXISTS` and creates no order items, broadcasts, audit row or outbox events. Reordering after all previous orders are terminal stays supported. This protection is independent of HTTP idempotency keys and does not change the branch-scoped prescription read/review contract. The PostgreSQL regression suite is `infrastructure/pharmacy-order-creation-concurrency.integration.spec.ts` and requires an explicitly disposable `TEST_DATABASE_URL`.
 
 **MVP** — owns `PharmacyOrder`, `PharmacyOrderBroadcast`, `PharmacyOrderItem`, `Substitution` (see `prisma/schema/pharmacy.prisma`), per File 11 Part 03/14.

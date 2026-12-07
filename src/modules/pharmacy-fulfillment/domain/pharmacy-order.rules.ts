@@ -1,8 +1,8 @@
 import { FulfillmentType, PharmacyOrderStatus } from '@prisma/client';
 import { BusinessRuleError, ConflictError } from '../../../shared/core/errors/domain-errors';
 
-/** File 11 Part 14: an order is "done" once `REJECTED` or `FULFILLED` — any other status is still active. */
-export const TERMINAL_PHARMACY_ORDER_STATUSES: PharmacyOrderStatus[] = ['REJECTED', 'FULFILLED'];
+/** File 11 Part 14: an order is "done" once rejected, fulfilled or cancelled — any other status is still active. */
+export const TERMINAL_PHARMACY_ORDER_STATUSES: PharmacyOrderStatus[] = ['REJECTED', 'FULFILLED', 'CANCELLED'];
 
 export function isActiveOrderStatus(status: PharmacyOrderStatus): boolean {
   return !TERMINAL_PHARMACY_ORDER_STATUSES.includes(status);
