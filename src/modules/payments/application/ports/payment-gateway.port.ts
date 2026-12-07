@@ -2,7 +2,7 @@ export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 
 /**
  * File 12 Part 50 / DEC-001: the Paymob port, **card only** since File 12
- * Part 55 (2026-10-05). Mirrors the `OtpSenderPort` shape (File 12 Part
+ * Part 55 (2026-10-05). Mirrors the `OtpProviderPort` shape (File 12 Part
  * 04) — use-cases depend on this interface only. The bound implementation
  * (`PaymobPaymentGatewayAdapter`) is a real integration against Paymob's
  * Accept API; it fails at call time with `PAYMENT_GATEWAY_NOT_CONFIGURED`

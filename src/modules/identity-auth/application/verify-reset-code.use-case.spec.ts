@@ -1,12 +1,8 @@
 import { OTP_CONSTANTS } from '../domain/otp.constants';
-import { verifyOtpCode } from '../domain/otp-code.util';
 import { VerifyResetCodeUseCase } from './verify-reset-code.use-case';
 
-jest.mock('../domain/otp-code.util', () => ({
-  verifyOtpCode: jest.fn(),
-}));
-
-const verifyOtpCodeMock = verifyOtpCode as jest.Mock;
+// The bound OtpProviderPort's `check` (File 12 Part 56).
+const checkMock = jest.fn();
 
 describe('VerifyResetCodeUseCase', () => {
   const now = new Date('2026-08-19T12:00:00.000Z');
@@ -22,7 +18,7 @@ describe('VerifyResetCodeUseCase', () => {
 
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(now);
-    verifyOtpCodeMock.mockReset();
+    checkMock.mockReset();
   });
 
   afterEach(() => {
@@ -37,7 +33,7 @@ describe('VerifyResetCodeUseCase', () => {
       markVerified: jest.fn(),
       markConsumed: jest.fn(),
     };
-    const useCase = new VerifyResetCodeUseCase(prisma as any, otpRequests as any);
+    const useCase = new VerifyResetCodeUseCase(prisma as any, otpRequests as any, { start: jest.fn(), check: checkMock } as any);
     return { prisma, otpRequests, useCase };
   }
 
@@ -49,7 +45,7 @@ describe('VerifyResetCodeUseCase', () => {
       code: 'INVALID_CODE',
       httpStatus: 400,
     });
-    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
+    expect(checkMock).not.toHaveBeenCalled();
   });
 
   it('400s INVALID_CODE when the request was already consumed — same as not-found, never reveals which', async () => {
@@ -70,7 +66,7 @@ describe('VerifyResetCodeUseCase', () => {
       code: 'INVALID_CODE',
       httpStatus: 400,
     });
-    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
+    expect(checkMock).not.toHaveBeenCalled();
   });
 
   it('410s CODE_EXPIRED once past expires_at, before checking the code', async () => {
@@ -81,7 +77,7 @@ describe('VerifyResetCodeUseCase', () => {
       code: 'CODE_EXPIRED',
       httpStatus: 410,
     });
-    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
+    expect(checkMock).not.toHaveBeenCalled();
   });
 
   it('423s TOO_MANY_ATTEMPTS once the stored attempts counter is already at the max, before checking the code', async () => {
@@ -92,14 +88,14 @@ describe('VerifyResetCodeUseCase', () => {
       code: 'TOO_MANY_ATTEMPTS',
       httpStatus: 423,
     });
-    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
+    expect(checkMock).not.toHaveBeenCalled();
   });
 
   it('on a wrong code, persists the incremented attempt count and 400s INVALID_CODE — the increment must survive even though this call throws', async () => {
     const { otpRequests, useCase } = setup();
     otpRequests.findById.mockResolvedValue(otpRequest);
     otpRequests.incrementAttempts.mockResolvedValue({ ...otpRequest, attempts: 1 });
-    verifyOtpCodeMock.mockResolvedValue(false);
+    checkMock.mockResolvedValue('MISMATCH');
 
     await expect(useCase.execute({ requestId: 'request-1', code: '000000' })).rejects.toMatchObject({
       code: 'INVALID_CODE',
@@ -114,7 +110,7 @@ describe('VerifyResetCodeUseCase', () => {
     const { otpRequests, useCase } = setup();
     otpRequests.findById.mockResolvedValue({ ...otpRequest, attempts: OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS - 1 });
     otpRequests.incrementAttempts.mockResolvedValue({ ...otpRequest, attempts: OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS });
-    verifyOtpCodeMock.mockResolvedValue(false);
+    checkMock.mockResolvedValue('MISMATCH');
 
     await expect(useCase.execute({ requestId: 'request-1', code: '000000' })).rejects.toMatchObject({
       code: 'TOO_MANY_ATTEMPTS',
@@ -125,7 +121,7 @@ describe('VerifyResetCodeUseCase', () => {
   it('on a correct code: reports valid without consuming the OTP, touching the transaction, or issuing any tokens/password change', async () => {
     const { prisma, otpRequests, useCase } = setup();
     otpRequests.findById.mockResolvedValue(otpRequest);
-    verifyOtpCodeMock.mockResolvedValue(true);
+    checkMock.mockResolvedValue('MATCH');
 
     const result = await useCase.execute({ requestId: 'request-1', code: '123456' });
 

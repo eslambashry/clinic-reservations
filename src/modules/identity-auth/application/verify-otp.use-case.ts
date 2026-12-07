@@ -1,15 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { RoleContextType } from '@prisma/client';
-import { DomainError } from '../../../shared/core/errors/domain-errors';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
-import { verifyOtpCode } from '../domain/otp-code.util';
-import { OTP_CONSTANTS } from '../domain/otp.constants';
+import { validateOtpCode } from '../domain/otp-verification.util';
 import { OtpRequestRepository } from '../infrastructure/otp-request.repository';
 import { RoleMembershipRepository } from '../infrastructure/role-membership.repository';
 import { TokenService } from '../infrastructure/token.service';
 import { RefreshTokenRepository } from '../infrastructure/refresh-token.repository';
 import { UserRepository } from '../infrastructure/user.repository';
+import { OTP_PROVIDER, OtpProviderPort } from './ports/otp-provider.port';
 
 export interface VerifyOtpInput {
   requestId: string;
@@ -38,6 +37,7 @@ export class VerifyOtpUseCase {
     @Inject(TokenService) private readonly tokens: TokenService,
     @Inject(RefreshTokenRepository) private readonly refreshTokens: RefreshTokenRepository,
     @Inject(OutboxService) private readonly outbox: OutboxService,
+    @Inject(OTP_PROVIDER) private readonly otpProvider: OtpProviderPort,
   ) {}
 
   async execute(input: VerifyOtpInput): Promise<VerifyOtpResult> {
@@ -49,30 +49,20 @@ export class VerifyOtpUseCase {
     // silently not work. So: validation + failed-attempt recording are
     // individually committed writes; only the SUCCESS path (consume + user
     // + membership + tokens + outbox event) is one atomic transaction.
-    const otpRequest = await this.otpRequests.findById(this.prisma, input.requestId);
+    const foundRequest = await this.otpRequests.findById(this.prisma, input.requestId);
 
     // Not-found and already-consumed both surface as INVALID_CODE — never
-    // reveal whether a requestId exists/was already used.
-    if (!otpRequest || otpRequest.consumed_at) {
-      throw new DomainError(400, 'INVALID_CODE', 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.');
-    }
-
-    if (otpRequest.expires_at.getTime() < Date.now()) {
-      throw new DomainError(410, 'CODE_EXPIRED', 'انتهت صلاحية رمز التحقق. اطلب رمزًا جديدًا.');
-    }
-
-    if (otpRequest.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {
-      throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
-    }
-
-    const matches = await verifyOtpCode(otpRequest.code_hash, input.code);
-    if (!matches) {
-      const updated = await this.otpRequests.incrementAttempts(this.prisma, otpRequest.id);
-      if (updated.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {
-        throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
-      }
-      throw new DomainError(400, 'INVALID_CODE', 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.');
-    }
+    // reveal whether a requestId exists/was already used. No `purpose` is
+    // passed: any OTP request proves ownership of the phone for login.
+    //
+    // With Authlie, a MATCH is final on Authlie's side: if the transaction
+    // below then fails, a retry gets CODE_EXPIRED and the user requests a
+    // new call (File 12 Part 56).
+    await validateOtpCode(foundRequest, { code: input.code }, {
+      checkCode: (record, code) => this.otpProvider.check(record, code),
+      incrementAttempts: (id) => this.otpRequests.incrementAttempts(this.prisma, id),
+    });
+    const otpRequest = foundRequest!;
 
     // Explicit timeout (Prisma's default is 5000ms) — same reasoning as
     // ConfirmAppointmentUseCase/CancelAppointmentUseCase (File 12 Part

@@ -1927,6 +1927,10 @@ This decision supersedes the earlier test-catalog assumptions in Parts 47,
 
 ## PART 54 — OTP SMS Provider: SMS Misr (resolves `DEC-003`, 2026-09-30)
 
+> **Superseded by Part 56 (2026-11-08):** OTP now goes through Authlie voice
+> calls, and the SMS Misr code was removed (recoverable from commit
+> `497d82c`). Kept for history.
+
 **Decision.** SMS Misr's OTP API sends **OTP SMS only**: login/signup OTPs
 (`POST /v1/auth/otp/request`) and password-reset OTPs
 (`POST /v1/auth/password/forgot`). No other notification sends SMS. File 10's
@@ -2090,6 +2094,81 @@ format too (both Fawry methods).
 - Whether `cancel-unpaid-order` applies to MWALLET orders.
 - The server-notification URL is set to `/v1/webhooks/payments/fawry`.
 - Staging test wallet numbers.
+
+---
+
+## PART 56 — OTP Provider: Authlie Voice Call (replaces SMS Misr, `DEC-003`, 2026-11-08)
+
+**Decision (user, 2026-11-08).** Authlie delivers login/signup OTPs
+(`POST /v1/auth/otp/request`) and password-reset OTPs
+(`POST /v1/auth/password/forgot`) by **voice call**. It replaces SMS Misr
+(Part 54), whose code was removed. Scope is unchanged: OTP only.
+Notification SMS stays on the logging sender (Part 54's notification rule
+still holds).
+
+**Authlie owns the code.** Authlie generates the code, reads it out in the
+call, and verifies it. It never returns the code to us. Part 54's "we still
+own the codes" therefore no longer holds for Authlie requests:
+- `otp_requests.provider_request_id` stores Authlie's request id, and
+  `code_hash` is `NULL` (migration `20261108120000_otp_provider_request_id`).
+- The dev `logging` provider still generates and argon2-hashes the code
+  locally and stores `code_hash`, with `provider_request_id` `NULL`.
+- We still own the request row: our `requestId` contract, our expiry check,
+  our 5-attempt counter, purpose checks, the per-phone Redis limit (3 per
+  10 min), and the `PASSWORD_RESET` verify-then-reset flow are unchanged.
+  Authlie's own limits (5 attempts, 5-minute TTL) sit behind ours.
+
+**Shape.**
+- `OtpProviderPort` (`identity-auth/application/ports/otp-provider.port.ts`)
+  replaces `OtpSenderPort`, with `start()` and `check()`. `check()` returns
+  `MATCH`, `MISMATCH`, `EXPIRED`, `LOCKED`, or `INVALID`.
+- `validateOtpCode` (`domain/otp-verification.util.ts`) maps those outcomes
+  to the existing errors. `VerifyOtpUseCase` now uses it too, with no
+  purpose check (same behaviour as its old inline copy).
+- `RequestOtpUseCase` picks the row id first, calls the provider with it as
+  Authlie's `client_reference`, and only then inserts the row, so a failed
+  call leaves no orphan row.
+- `AuthlieOtpProvider` sends `POST {base}/v1/otp/request` with
+  `{phone_number, code_length: 6, locale: 'ar', client_reference}` and
+  `POST {base}/v1/otp/verify` with `{id, code}`, using a Bearer key, plain
+  `fetch`, and a 10 s timeout. It never logs the code or key.
+
+**Response mapping.**
+
+| Authlie | Ours |
+|---|---|
+| request 200/201 | row stored (200 = same number within 10 s, same call reused) |
+| request 422 | 400 `INVALID_PHONE` |
+| request/verify 429 | 429 `RATE_LIMITED` |
+| verify 200 `verified: true` | `MATCH` |
+| verify 200 `verified: false` | `MISMATCH` (counts an attempt), or `LOCKED` when `attempts_remaining` is 0 |
+| verify 404 | 400 `INVALID_CODE` |
+| verify 409 (`already_finalized`, includes a call cancelled by a newer request) / 410 | 410 `CODE_EXPIRED` |
+| verify 423 | 423 `TOO_MANY_ATTEMPTS` |
+| 401, 5xx, network/timeout | 502 `GATEWAY_UNAVAILABLE` |
+
+**Known trade-off.** An Authlie `MATCH` is final on Authlie's side. If our
+success transaction then fails (login, or marking a reset request
+verified), a retry gets `CODE_EXPIRED` and the user requests a new call.
+
+**Config.**
+- `OTP_PROVIDER` (`''`/`logging`/`authlie`), `AUTHLIE_API_KEY`, and
+  `AUTHLIE_BASE_URL` (default `https://app.authlie.com`).
+  `SMS_PROVIDER`/`SMSMISR_*` are gone.
+- `authlie` without a key fails at boot in every environment.
+- Production refuses to boot unless `OTP_PROVIDER=authlie`.
+
+**API contract.** No endpoint request or response shape changed. The
+clients must word the OTP screen as a phone call, not an SMS.
+
+**Operational prerequisites (outside code).**
+- Keep the Authlie balance topped up. Every accepted request places a paid
+  call, and the per-phone Redis limit is still the only pumping defence.
+- Keys are `authlie_live_…`; no sandbox is documented.
+
+**Not changed / not built.** Call-status polling (`GET /v1/otp/{id}`:
+`calling`, `delivered`, `no_answer`, `failed`) isn't exposed to clients.
+
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 
 This dated addendum supersedes historical open decisions or global-queue assumptions on these two boundaries. Canonical current evidence is `clinic-reservations/docs/V1_LAUNCH_READINESS.md`; earlier phase readiness scores and cloud counts remain dated history.

@@ -1,6 +1,6 @@
 export const SMS_SENDER = Symbol('SMS_SENDER');
 
-/** File 10 Part 4 `DEC-003` (SMS provider) is still `Open` — same situation `identity-auth`'s `OtpSenderPort` is already in. Mirrors it exactly. */
+/** Notification SMS has no provider: `DEC-003` (File 12 Part 56) chose Authlie voice-call OTP for login/reset codes only, not notifications. */
 export interface SmsSenderPort {
   send(phone: string, message: string): Promise<void>;
 }

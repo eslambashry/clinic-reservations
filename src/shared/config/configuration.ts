@@ -60,22 +60,20 @@ export interface AppConfig {
     privateKey: string | null;
   };
   /**
-   * File 12 Part 54 / `DEC-003`: `provider` picks the OTP sender `identity-auth`
-   * binds (SMS Misr is OTP-only; notification SMS stays on the logging
-   * sender). `logging` (the default outside production) prints the code
-   * instead of sending it; production boot requires `smsmisr` with
-   * `environment: 'live'` plus credentials (`env.validation.ts`).
+   * File 12 Part 56 / `DEC-003`: `provider` picks the OTP provider
+   * `identity-auth` binds (Authlie voice-call OTP, login/signup and password
+   * reset only; notification SMS stays on the logging sender). `logging`
+   * (the default outside production) prints the code instead of delivering
+   * it; production boot requires `authlie` plus an API key
+   * (`env.validation.ts`).
    */
-  sms: {
-    provider: 'logging' | 'smsmisr';
-    smsMisr: {
-      username: string | null;
-      password: string | null;
-      sender: string | null;
-      otpTemplate: string | null;
-      environment: 'test' | 'live';
+  otp: {
+    provider: 'logging' | 'authlie';
+    authlie: {
+      apiKey: string | null;
+      baseUrl: string;
     };
-  }
+  };
   scheduling: {
     appointmentEndGraceMinutes: number;
   };
@@ -125,14 +123,11 @@ export default (): AppConfig => ({
     // Non-Google hosts may use an escaped PEM; Cloud Run uses its attached service identity through ADC.
     privateKey: process.env.FIREBASE_PRIVATE_KEY ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n') : null,
   },
-  sms: {
-    provider: process.env.SMS_PROVIDER === 'smsmisr' ? 'smsmisr' : 'logging',
-    smsMisr: {
-      username: process.env.SMSMISR_USERNAME || null,
-      password: process.env.SMSMISR_PASSWORD || null,
-      sender: process.env.SMSMISR_SENDER || null,
-      otpTemplate: process.env.SMSMISR_OTP_TEMPLATE || null,
-      environment: process.env.SMSMISR_ENVIRONMENT === 'live' ? 'live' : 'test',
+  otp: {
+    provider: process.env.OTP_PROVIDER === 'authlie' ? 'authlie' : 'logging',
+    authlie: {
+      apiKey: process.env.AUTHLIE_API_KEY || null,
+      baseUrl: (process.env.AUTHLIE_BASE_URL || 'https://app.authlie.com').replace(/\/+$/, ''),
     },
   },
   scheduling: {

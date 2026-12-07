@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppConfig } from '../../shared/config/configuration';
 import { AuthCoreModule } from '../../shared/core/auth/auth-core.module';
-import { SmsMisrClient } from '../../shared/kernel/sms/sms-misr.client';
 import { IdentityAuthController } from './api/identity-auth.controller';
 import { ForgotPasswordUseCase } from './application/forgot-password.use-case';
 import { GetActiveRoleMembershipUseCase } from './application/get-active-role-membership.use-case';
@@ -15,7 +14,7 @@ import { LogoutUseCase } from './application/logout.use-case';
 import { ListActiveAdminUserIdsUseCase } from './application/list-active-admin-user-ids.use-case';
 import { ListStaffByContextUseCase } from './application/list-staff-by-context.use-case';
 import { ListUserDeviceTokensUseCase } from './application/list-user-device-tokens.use-case';
-import { OTP_SENDER } from './application/ports/otp-sender.port';
+import { OTP_PROVIDER } from './application/ports/otp-provider.port';
 import { ProvisionStaffUserUseCase } from './application/provision-staff-user.use-case';
 import { PruneDeviceTokensUseCase } from './application/prune-device-tokens.use-case';
 import { RefreshTokenUseCase } from './application/refresh-token.use-case';
@@ -32,13 +31,13 @@ import { UpdateUserProfileUseCase } from './application/update-user-profile.use-
 import { VerifyOtpUseCase } from './application/verify-otp.use-case';
 import { VerifyResetCodeUseCase } from './application/verify-reset-code.use-case';
 import { DeviceRepository } from './infrastructure/device.repository';
-import { LoggingOtpSender } from './infrastructure/logging-otp-sender';
+import { AuthlieOtpProvider } from './infrastructure/authlie-otp-provider';
+import { LoggingOtpProvider } from './infrastructure/logging-otp-provider';
 import { OtpRequestRepository } from './infrastructure/otp-request.repository';
 import { PermissionRepository } from './infrastructure/permission.repository';
 import { PhoneRateLimiterService } from './infrastructure/phone-rate-limiter.service';
 import { RefreshTokenRepository } from './infrastructure/refresh-token.repository';
 import { RoleMembershipRepository } from './infrastructure/role-membership.repository';
-import { SmsMisrOtpSender } from './infrastructure/sms-misr-otp-sender';
 import { TokenService } from './infrastructure/token.service';
 import { UserRepository } from './infrastructure/user.repository';
 
@@ -112,13 +111,13 @@ import { UserRepository } from './infrastructure/user.repository';
     DeviceRepository,
     TokenService,
     PhoneRateLimiterService,
-    // File 12 Part 54: `SMS_PROVIDER` picks the sender; production boot
-    // already refuses anything but `smsmisr` (`env.validation.ts`).
+    // File 12 Part 56: `OTP_PROVIDER` picks the provider; production boot
+    // already refuses anything but `authlie` (`env.validation.ts`).
     {
-      provide: OTP_SENDER,
-      inject: [ConfigService, SmsMisrClient],
-      useFactory: (config: ConfigService, smsMisr: SmsMisrClient) =>
-        config.get<AppConfig['sms']>('sms')?.provider === 'smsmisr' ? new SmsMisrOtpSender(smsMisr) : new LoggingOtpSender(),
+      provide: OTP_PROVIDER,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        config.get<AppConfig['otp']>('otp')?.provider === 'authlie' ? new AuthlieOtpProvider(config) : new LoggingOtpProvider(),
     },
   ],
   exports: [
