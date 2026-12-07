@@ -110,8 +110,11 @@ export class AppointmentSlotRepository {
   }
 
   /** File 12 Part 35: cancel/reschedule's release side — a `BOOKED` slot going back to `OPEN`, distinct from `markOpen` (that one's `HELD→OPEN`, the reaper's case). */
-  async releaseBooked(db: Prisma.TransactionClient, id: string): Promise<boolean> {
-    const result = await db.appointmentSlot.updateMany({ where: { id, status: 'BOOKED' }, data: { status: 'OPEN', version: { increment: 1 } } });
+  async releaseBooked(db: Prisma.TransactionClient, id: string, startsAfter?: Date): Promise<boolean> {
+    const result = await db.appointmentSlot.updateMany({
+      where: { id, status: 'BOOKED', ...(startsAfter ? { start_at: { gt: startsAfter } } : {}) },
+      data: { status: 'OPEN', version: { increment: 1 } },
+    });
     return result.count === 1;
   }
 }

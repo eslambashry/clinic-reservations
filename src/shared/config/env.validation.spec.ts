@@ -64,4 +64,13 @@ describe('validateEnv release configuration', () => {
   it('rejects an OTP provider that no longer exists', () => {
     expect(() => validateEnv({ ...baseConfig, NODE_ENV: 'development', OTP_PROVIDER: 'smsmisr' })).toThrow('Invalid environment configuration');
   });
+  it('accepts BeOn in production only with an organization API token', () => {
+    expect(validateEnv({ ...releaseConfig, SMS_PROVIDER: 'beon', BEON_OTP_TOKEN: 'test-only' }).SMS_PROVIDER).toBe('beon');
+    for (const token of [undefined, ' ', '']) {
+      expect(() => validateEnv({ ...releaseConfig, SMS_PROVIDER: 'beon', BEON_OTP_TOKEN: token })).toThrow(
+        'BEON_OTP_TOKEN is required',
+      );
+    }
+  });
+
 });

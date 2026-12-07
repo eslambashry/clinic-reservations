@@ -3,13 +3,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
-  UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RoleContextType } from '@prisma/client';
@@ -21,7 +21,6 @@ import { LabStaffResponse, ProvisionedLabStaffResponse } from '../domain/lab-sta
 import { CurrentUser } from '../../../shared/core/auth/current-user.decorator';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 import { Roles } from '../../../shared/core/auth/roles.decorator';
-import { IdempotencyInterceptor } from '../../../shared/core/idempotency/idempotency-key.interceptor';
 import { CreateLabStaffDto } from './dto/create-lab-staff.dto';
 import { UpdateLabStaffDto } from './dto/update-lab-staff.dto';
 
@@ -53,7 +52,8 @@ export class LabStaffController {
   }
 
   @Post()
-  @UseInterceptors(IdempotencyInterceptor)
+  // The provider row lock prevents duplicates without caching a credential response.
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Admin: provision the laboratory staff account — returns the one-time generated password' })
   create(
     @Param('laboratoryId', ParseUUIDPipe) laboratoryId: string,
@@ -64,6 +64,7 @@ export class LabStaffController {
   }
 
   @Patch(':id')
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Admin: update the laboratory staff account — display name and/or ACTIVE/SUSPENDED status' })
   update(
     @Param('laboratoryId', ParseUUIDPipe) laboratoryId: string,
@@ -72,6 +73,18 @@ export class LabStaffController {
     @CurrentUser() user: AccessTokenPayload,
   ): Promise<LabStaffResponse> {
     return this.updateLabStaff.execute(laboratoryId, id, dto, user);
+  }
+
+  @Post(':id/reset-password')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Admin: replace the staff password with a generated temporary password' })
+  resetPassword(
+    @Param('laboratoryId', ParseUUIDPipe) providerId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AccessTokenPayload,
+  ) {
+    return this.updateLabStaff.execute(providerId, id, {}, user, true);
   }
 
   @Delete(':id')

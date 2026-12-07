@@ -39,6 +39,17 @@ describe('GenerateSlotsUseCase', () => {
     expect(result).toEqual({ affiliationsProcessed: 1, slotsCreated: 3 });
   });
 
+  it('asks the repository only for recent template affiliations on the fast path', async () => {
+    const { scheduleTemplates, appointmentSlots, listSchedulableAffiliations, useCase } = setup();
+    const updatedSince = new Date('2026-12-01T21:00:00Z');
+    scheduleTemplates.findDistinctAffiliationIds.mockResolvedValue([]);
+    listSchedulableAffiliations.execute.mockResolvedValue([]);
+
+    await expect(useCase.execute({ updatedSince })).resolves.toEqual({ affiliationsProcessed: 0, slotsCreated: 0 });
+    expect(scheduleTemplates.findDistinctAffiliationIds).toHaveBeenCalledWith(expect.anything(), updatedSince);
+    expect(appointmentSlots.createMany).not.toHaveBeenCalled();
+  });
+
   it('isolates a per-affiliation failure so one bad affiliation does not block the rest', async () => {
     const { scheduleTemplates, appointmentSlots, listSchedulableAffiliations, useCase } = setup();
     scheduleTemplates.findDistinctAffiliationIds.mockResolvedValue(['aff-broken', 'aff-ok']);

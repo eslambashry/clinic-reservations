@@ -3,6 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { AppConfig } from '../../shared/config/configuration';
 import { AuthCoreModule } from '../../shared/core/auth/auth-core.module';
 import { IdentityAuthController } from './api/identity-auth.controller';
+import { AcceptLegalUseCase } from './application/accept-legal.use-case';
+import { ConfirmAccountDeletionUseCase } from './application/confirm-account-deletion.use-case';
+import { RequestAccountDeletionOtpUseCase } from './application/request-account-deletion-otp.use-case';
+import { DeleteAccountUseCase } from './application/delete-account.use-case';
+import { LegalController } from './api/legal.controller';
 import { ForgotPasswordUseCase } from './application/forgot-password.use-case';
 import { GetActiveRoleMembershipUseCase } from './application/get-active-role-membership.use-case';
 import { GrantRoleMembershipUseCase } from './application/grant-role-membership.use-case';
@@ -30,6 +35,7 @@ import { UpdateStaffMembershipUseCase } from './application/update-staff-members
 import { UpdateUserProfileUseCase } from './application/update-user-profile.use-case';
 import { VerifyOtpUseCase } from './application/verify-otp.use-case';
 import { VerifyResetCodeUseCase } from './application/verify-reset-code.use-case';
+import { BeOnOtpSender } from './infrastructure/beon-otp-sender';
 import { DeviceRepository } from './infrastructure/device.repository';
 import { AuthlieOtpProvider } from './infrastructure/authlie-otp-provider';
 import { LoggingOtpProvider } from './infrastructure/logging-otp-provider';
@@ -75,8 +81,12 @@ import { UserRepository } from './infrastructure/user.repository';
  */
 @Module({
   imports: [AuthCoreModule],
-  controllers: [IdentityAuthController],
+  controllers: [IdentityAuthController, LegalController],
   providers: [
+    AcceptLegalUseCase,
+    DeleteAccountUseCase,
+    RequestAccountDeletionOtpUseCase,
+    ConfirmAccountDeletionUseCase,
     RequestOtpUseCase,
     VerifyOtpUseCase,
     RefreshTokenUseCase,
@@ -111,6 +121,7 @@ import { UserRepository } from './infrastructure/user.repository';
     DeviceRepository,
     TokenService,
     PhoneRateLimiterService,
+<<<<<<< HEAD
     // File 12 Part 56: `OTP_PROVIDER` picks the provider; production boot
     // already refuses anything but `authlie` (`env.validation.ts`).
     {
@@ -118,6 +129,19 @@ import { UserRepository } from './infrastructure/user.repository';
       inject: [ConfigService],
       useFactory: (config: ConfigService) =>
         config.get<AppConfig['otp']>('otp')?.provider === 'authlie' ? new AuthlieOtpProvider(config) : new LoggingOtpProvider(),
+=======
+    BeOnOtpSender,
+    // File 12 Part 54: only a configured SMS sender is allowed in production.
+    {
+      provide: OTP_SENDER,
+      inject: [ConfigService, SmsMisrClient, BeOnOtpSender],
+      useFactory: (config: ConfigService, smsMisr: SmsMisrClient, beOn: BeOnOtpSender) => {
+        const provider = config.get<AppConfig['sms']>('sms')?.provider;
+        if (provider === 'beon') return beOn;
+        if (provider === 'smsmisr') return new SmsMisrOtpSender(smsMisr);
+        return new LoggingOtpSender();
+      },
+>>>>>>> 7637126fa96caea61b67696e1b7c25dd064f10ad
     },
   ],
   exports: [

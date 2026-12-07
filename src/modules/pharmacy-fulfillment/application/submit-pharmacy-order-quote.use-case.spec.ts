@@ -74,6 +74,7 @@ describe('SubmitPharmacyOrderQuoteUseCase', () => {
     pharmacyOrders.findById.mockResolvedValue(unclaimedOrder);
     broadcasts.findByOrderAndBranch.mockResolvedValue({ id: 'bc-1', response: null });
     pharmacyOrders.claimForBranch.mockResolvedValue(true);
+    broadcasts.markResponded.mockResolvedValue(true);
 
     const result = await useCase.execute('order-1', validInput, actor);
 

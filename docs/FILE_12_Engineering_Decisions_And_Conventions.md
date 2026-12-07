@@ -230,6 +230,8 @@ File 11 Part 12 specifies the business behavior (weekday+time-range templates, b
 8. **Idempotent, additive-only generation.** `AppointmentSlot` gets `@@unique([doctor_clinic_affiliation_id, start_at])` (was a non-unique `@@index` on the same columns) so a re-run uses `createMany({ skipDuplicates: true })` instead of a pre-query-then-diff. Generation never deletes/cancels a previously-materialized slot: editing or deleting a `ScheduleTemplate` is **not retroactive** — there is intentionally no FK from `AppointmentSlot` back to the template that produced it, so a template change only affects *future* generation runs. This is an accepted limitation of the given schema, not an oversight; slot cancellation logic belongs to Phase 4 regardless.
 9. **Rolling window = 30 days** (File 11 Part 12's own "e.g., next 30 days"), added as `SCHEDULING_CONSTANTS.SLOT_GENERATION_WINDOW_DAYS` in `src/shared/config/constants.ts`. Window start = current UTC date (server clock), not per-branch-timezone-adjusted "today" — an accepted simplification.
 10. **Generation job placement follows Part 04's own stated example almost verbatim** ("the hold-expiry sweep lives in `scheduling-appointments`, not a generic jobs dumping ground"): a thin `SlotGenerationJob` (`@Cron()`, `infrastructure/slot-generation.job.ts`) lives inside `scheduling-appointments` itself as a normal provider in `SchedulingAppointmentsModule` — **not** added to `WorkerModule` like `OutboxWorker`. It's technically instantiated in the API process too (since `AppModule` is shared), but its `@Cron` metadata is inert there because `ScheduleModule.forRoot()` is only imported by `WorkerModule` — `@nestjs/schedule`'s discovery scans the whole app graph, so registration only actually happens once, in the worker process. The real logic lives in `GenerateSlotsUseCase` (plain injectable, directly callable from tests without waiting on a real cron tick).
+**Operational cadence (2026-12-01):** The nightly 01:00 full sweep keeps the rolling horizon and recovers older backlog. A worker-only five-minute sweep looks at distinct affiliations whose templates were created or updated in the past 15 minutes. On worker startup, a one-time recovery sweep also looks back 24 hours to cover schedules saved before a restart or deployment. All sweep methods share an in-process non-overlap guard and use the same visibility and additive-only generation rules. Existing slots, holds, and bookings are not changed. No public GET or template-save request performs generation.
+
 11. **No manual "run now" HTTP trigger endpoint.** Not documented anywhere; tests/verification call `GenerateSlotsUseCase.execute()` directly via Nest's testing module.
 12. **Per-affiliation failure isolation, no outbox event.** The job loops per schedulable affiliation and catches/logs individually (mirrors `OutboxWorker.processOne`'s isolation). Slot generation is a system batch job, not a named Part 20 event producer (`AppointmentHeld/Confirmed/...` are the documented Scheduling events, all Phase 4) — no `outbox_events` row, no `AuditService` call (no human actor).
 13. **All Admin-mutating schedule-template actions (create/update/delete) call `AuditService.record`** in the same transaction as the write — matches the universal pattern already used by every Phase 2 write use-case.
@@ -1927,9 +1929,28 @@ This decision supersedes the earlier test-catalog assumptions in Parts 47,
 
 ## PART 54 — OTP SMS Provider: SMS Misr (resolves `DEC-003`, 2026-09-30)
 
+<<<<<<< HEAD
 > **Superseded by Part 56 (2026-11-08):** OTP now goes through Authlie voice
 > calls, and the SMS Misr code was removed (recoverable from commit
 > `497d82c`). Kept for history.
+=======
+**BeOn option (2026-11-30).** BeOn is an explicit alternative for OTP delivery
+only. `SMS_PROVIDER=beon` requires `BEON_OTP_TOKEN` from the BeOn organization;
+the SMS Inbox webhook URL and its credential are not used. The adapter sends
+the existing code as a string in `custom_code` with `type: sms`. The
+backend's OTP verification, expiration, rate limits, purposes, and API
+contracts are unchanged. SMS Misr remains available and existing deployments
+do not change unless configuration changes. See [BeOn's OTP API](https://v3.api.beon.chat/docs/api#/operations/otpControllerV4.send).
+
+Before enabling, configure an approved OTP template and sender in BeOn, with
+Arabic as the account default if required, and verify real staging delivery
+with synthetic accounts for login/signup, password reset and account deletion.
+The BeOn endpoint uses the account OTP template, not our free-text OTP wording;
+check branding and wording for all three purposes before rollout. Store the
+token in Secret Manager, not in Flutter, logs, or Git. An API acknowledgement
+is not a device delivery receipt. Do not automatically retry on a timeout.
+
+>>>>>>> 7637126fa96caea61b67696e1b7c25dd064f10ad
 
 **Decision.** SMS Misr's OTP API sends **OTP SMS only**: login/signup OTPs
 (`POST /v1/auth/otp/request`) and password-reset OTPs
@@ -2178,3 +2199,15 @@ This dated addendum supersedes historical open decisions or global-queue assumpt
 - **Legacy remediation gate:** backend `31c7a90` (externally committed) blocks mixed employee/personal or multi-owner identities at membership/credential mutations and token issuance/rotation. Revocation does not erase historical conflict. Any legacy separation plus password/session remediation needs an explicitly reviewed environment-specific operation; no live data rewrite occurred in this audit.
 - **Suspension guarantee:** shared auth-row locking prevents post-suspension token issuance from committing after the suspension transaction returns; refresh tokens/devices are revoked. Already-issued access JWTs retain their configured TTL; immediate global JWT invalidation is not claimed.
 - Shared multipart parsing now permits the largest supported request (four metadata fields + five files) while rejecting a tenth total part, excess/repeated fields, names over 100 and values over the retained 1 MiB limit. Existing 15 MiB document and route file caps remain. Twelve actual Express/Multer parser regressions pass; deployment memory/concurrency and live provider/device verification remain open.
+
+## 2026-11-16 addendum — Doctor reviews un-postponed (appointment-anchored)
+
+Product decision (user, 2026-11-16): patients rate doctors after a visit; ratings show in doctor search/detail, the doctor's own profile and the Admin console. Plan: `appback/plans/doctor_reviews_plan.md`.
+
+- **Anchor is the appointment, not the encounter.** File 11 Part 03 says Reviews "cannot exist without a completed encounter" and lists `AppointmentCompleted` as the event that unlocks them. No code creates `encounters`/`health_records` (encounter-emr stays POSTPONE), so an `encounter_id` FK would make every review impossible. `reviews.encounter_id` is therefore replaced by `reviews.appointment_id` (unique): one review per appointment, allowed only when `appointments.status = COMPLETED` (visit `LEFT`). If encounter-emr is built later, add a nullable `encounter_id` alongside; do not re-key reviews.
+- **Scope:** doctors only (`subject_type = DOCTOR`, `subject_id = doctors.id`); clinics/pharmacies/labs stay POSTPONE.
+- **Moderation:** published immediately (`status = PUBLISHED`); Admin may hide (`HIDDEN`). Hidden reviews are excluded from public lists and aggregates. Patients cannot edit or delete.
+- **Privacy:** public/doctor views show the patient's first name only; Admin sees the full name.
+- **Aggregates:** `doctors.rating_avg`/`rating_count` are recomputed from PUBLISHED reviews in the same transaction as the review write or visibility change, under a `FOR UPDATE` lock on the doctor row, through provider-directory's exported `RecomputeDoctorRatingUseCase` (reviews never writes `doctors` directly). The write does not bump `doctors.version`, so it never conflicts with an Admin edit.
+- **Migration** `20261116120000_doctor_reviews` assumes `reviews` is empty (no writer existed); it fails loudly otherwise. It also adds `CHECK (rating BETWEEN 1 AND 5)`.
+- **Endpoints:** `POST /v1/reviews`, `GET /v1/reviews/by-appointment/{id}`, `GET /v1/doctors/{id}/reviews` (public), `GET /v1/doctors/me/reviews`, Admin `GET /v1/reviews` and `PATCH /v1/reviews/{id}/visibility`. Notification: outbox `DoctorReviewed` → INFORMATIONAL push to the doctor.

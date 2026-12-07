@@ -2,7 +2,7 @@ import { GetPharmacyOrderUseCase } from './get-pharmacy-order.use-case';
 
 function setup() {
   const prisma = {} as any;
-  const pharmacyOrders = { findById: jest.fn() };
+  const pharmacyOrders = { findSingleRoutedNamesByOrderIds: jest.fn().mockResolvedValue(new Map()), findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Pharmacy']])),  findById: jest.fn(), findUnassignedTerminalForBranch: jest.fn().mockResolvedValue(null) };
   const getActiveRoleMembership = { execute: jest.fn(), executeByRoleMembershipId: jest.fn() };
   const getUserSummary = { execute: jest.fn() };
   const getPrescriptionSummary = { execute: jest.fn() };
@@ -52,6 +52,10 @@ describe('GetPharmacyOrderUseCase', () => {
     const result = await useCase.execute('order-1', patientActor);
 
     expect(result.patient).toEqual(patient);
+    expect(result.pharmacyName).toBe('Synthetic Pharmacy');
+    expect(result.routedPharmacyName).toBeNull();
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).not.toHaveBeenCalled();
+    expect(pharmacyOrders.findBrandNamesByBranchIds).toHaveBeenCalledWith(expect.anything(), ['branch-1']);
     expect(result.quote).toEqual({ totalPrice: '225.00', currency: 'EGP', estimatedReadyMinutes: 45, note: 'all available', quotedAt: '2026-08-29T10:05:00.000Z' });
     expect(result.rejection).toBeNull();
     expect(result.patientNote).toBe('Take with food');
@@ -77,21 +81,40 @@ describe('GetPharmacyOrderUseCase', () => {
     await expect(useCase.execute('order-1', staffActor)).rejects.toMatchObject({ httpStatus: 404 });
   });
 
+  it('returns local decline history only for the branch that received it', async () => {
+    const { pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    const unassigned = { ...order, pharmacy_branch_id: null, status: 'RECEIVED', total_price: null, staff_note: null };
+    pharmacyOrders.findById.mockResolvedValue(unassigned);
+    getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue({ contextId: 'branch-1' });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', staffActor)).rejects.toMatchObject({ httpStatus: 404 });
+    pharmacyOrders.findUnassignedTerminalForBranch.mockResolvedValue(unassigned);
+    await expect(useCase.execute('order-1', staffActor)).resolves.toMatchObject({ status: 'REJECTED', quote: null, patientNote: null, prescription: { images: [] } });
+    expect(pharmacyOrders.findUnassignedTerminalForBranch).toHaveBeenCalledWith(expect.anything(), 'order-1', 'branch-1');
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ status: 'RECEIVED' });
+  });
+
   it('404s for a patient who does not own the order', async () => {
     const { pharmacyOrders, useCase } = setup();
     pharmacyOrders.findById.mockResolvedValue({ ...order, patient_id: 'someone-else' });
 
     await expect(useCase.execute('order-1', patientActor)).rejects.toMatchObject({ httpStatus: 404 });
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).not.toHaveBeenCalled();
   });
 
-  it('allows the prescribing doctor and submitting assistant to view the request', async () => {
+  it('gives the prescribing doctor and submitting assistant the sole routed destination before assignment', async () => {
     const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
-    pharmacyOrders.findById.mockResolvedValue({ ...order, created_by_user_id: 'assistant-user-1' });
+    pharmacyOrders.findById.mockResolvedValue({ ...order, created_by_user_id: 'assistant-user-1', pharmacy_branch_id: null });
+    pharmacyOrders.findSingleRoutedNamesByOrderIds.mockResolvedValue(new Map([['order-1', 'Synthetic Destination']]));
     getUserSummary.execute.mockResolvedValue(patient);
     getPrescriptionSummary.execute.mockResolvedValue({ ...prescription, source: 'DOCTOR_ISSUED', doctorId: 'doctor-user-1' });
 
-    await expect(useCase.execute('order-1', doctorActor)).resolves.toMatchObject({ id: 'order-1' });
-    await expect(useCase.execute('order-1', assistantActor)).resolves.toMatchObject({ id: 'order-1' });
+    const expected = { id: 'order-1', pharmacyName: null, routedPharmacyName: 'Synthetic Destination' };
+    await expect(useCase.execute('order-1', doctorActor)).resolves.toMatchObject(expected);
+    await expect(useCase.execute('order-1', assistantActor)).resolves.toMatchObject(expected);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenCalledTimes(2);
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenCalledWith(expect.anything(), ['order-1']);
   });
 
   it('404s for a different assistant in the same provider domain', async () => {
@@ -100,6 +123,46 @@ describe('GetPharmacyOrderUseCase', () => {
     getPrescriptionSummary.execute.mockResolvedValue({ ...prescription, source: 'DOCTOR_ISSUED', doctorId: 'doctor-user-1' });
 
     await expect(useCase.execute('order-1', assistantActor)).rejects.toMatchObject({ httpStatus: 404 });
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).not.toHaveBeenCalled();
+  });
+
+  it('never looks up routing for a doctor who did not prescribe the order', async () => {
+    const { pharmacyOrders, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null });
+    getPrescriptionSummary.execute.mockResolvedValue({ ...prescription, doctorId: 'unrelated-doctor' });
+
+    await expect(useCase.execute('order-1', doctorActor)).rejects.toMatchObject({ httpStatus: 404 });
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).not.toHaveBeenCalled();
+  });
+
+  it('returns the sole recorded routing destination separately from the unclaimed assignment', async () => {
+    const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null, status: 'RECEIVED' });
+    pharmacyOrders.findSingleRoutedNamesByOrderIds.mockResolvedValue(new Map([['order-1', 'Synthetic Destination']]));
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({
+      pharmacyName: null,
+      routedPharmacyName: 'Synthetic Destination',
+    });
+    expect(pharmacyOrders.findSingleRoutedNamesByOrderIds).toHaveBeenCalledWith(expect.anything(), ['order-1']);
+  });
+
+  it('does not expose an invented assignment or an ambiguous destination', async () => {
+    const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ pharmacyName: null, routedPharmacyName: null });
+  });
+
+  it('does not expose candidate names on an unassigned order', async () => {
+    const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ pharmacyName: null });
   });
 
   it('returns a null quote before one has been submitted', async () => {

@@ -816,6 +816,68 @@ describe('Doctor Dashboard (e2e)', () => {
       expect(replacement.payment_intent_id).toBe(previous.payment_intent_id);
     }, 60000);
 
+    it('opens a rescheduled slot for a second patient, with only one new confirmation and history intact', async () => {
+      const start = new Date(Date.now() + 3 * 86400000);
+      const booked = await bookConfirmedAppointment(affiliationAId, start);
+      const target = await freshOpenSlot(affiliationAId, new Date(start.getTime() + 3600000));
+      const moved = await request(server())
+        .post('/v1/appointments/' + booked.appointmentId + '/reschedule')
+        .set('Authorization', 'Bearer ' + patientToken)
+        .set('Idempotency-Key', randomUUID()).send({ newSlotId: target.id }).expect(201);
+      expect(moved.body.data.slotId).toBe(target.id);
+
+      const list = await request(server()).get('/v1/doctors/' + doctorAId + '/slots')
+        .query({ clinicBranchId: branchAId, from: start.toISOString(), to: new Date(start.getTime() + 7200000).toISOString() }).expect(200);
+      expect(list.body.data.slots.map((slot: { slotId: string }) => slot.slotId)).toEqual([booked.slotId]);
+
+      const user = await prisma.user.create({ data: { phone: '+2013' + numericSuffix + '8', first_name: 'Second', last_name: 'Patient' } });
+      createdUserIds.push(user.id);
+      const membership = await prisma.roleMembership.create({ data: { user_id: user.id, role_code: 'PATIENT', context_type: 'PATIENT' } });
+      const token = jwt.sign({ sub: user.id, roleMembershipId: membership.id, roleCode: 'PATIENT', contextType: 'PATIENT', permissions: [] });
+      const hold = await request(server()).post('/v1/appointments/hold')
+        .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', randomUUID())
+        .send({ doctorClinicAffiliationId: affiliationAId, slotId: booked.slotId, patientId: user.id }).expect(201);
+      const confirm = () => request(server()).post('/v1/appointments/' + hold.body.data.holdId + '/confirm')
+        .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', randomUUID()).send({ paymentMethod: 'PAY_AT_CLINIC' });
+      const attempts = await Promise.all([confirm(), confirm()]);
+      expect(attempts.filter((attempt) => attempt.status === 200)).toHaveLength(1);
+      const winner = attempts.find((attempt) => attempt.status === 200)!;
+      await request(server()).get('/v1/appointments/' + winner.body.data.appointmentId)
+        .set('Authorization', 'Bearer ' + token).expect(200);
+      await request(server()).get('/v1/appointments/' + booked.appointmentId)
+        .set('Authorization', 'Bearer ' + patientToken).expect(200)
+        .expect(({ body }) => expect(body.data.status).toBe('RESCHEDULED'));
+    }, 60000);
+
+    it('leaves the original booking in place when the replacement slot cannot be claimed', async () => {
+      const start = new Date(Date.now() + 4 * 86400000);
+      const original = await bookConfirmedAppointment(affiliationAId, start);
+      const occupied = await bookConfirmedAppointment(affiliationAId, new Date(start.getTime() + 3600000));
+      await request(server()).post('/v1/appointments/' + original.appointmentId + '/reschedule')
+        .set('Authorization', 'Bearer ' + patientToken)
+        .set('Idempotency-Key', randomUUID()).send({ newSlotId: occupied.slotId }).expect(409);
+      const detail = await request(server()).get('/v1/appointments/' + original.appointmentId)
+        .set('Authorization', 'Bearer ' + patientToken).expect(200);
+      expect(detail.body.data).toMatchObject({ status: 'CONFIRMED', slotId: original.slotId });
+
+      const list = await request(server()).get('/v1/doctors/' + doctorAId + '/slots')
+        .query({ clinicBranchId: branchAId, from: start.toISOString(), to: new Date(start.getTime() + 7200000).toISOString() }).expect(200);
+      expect(list.body.data.slots).toEqual([]);
+    }, 60000);
+
+    it('does not reopen an explicitly blocked old time after a successful move', async () => {
+      const start = new Date(Date.now() + 5 * 86400000);
+      const original = await bookConfirmedAppointment(affiliationAId, start);
+      await prisma.appointmentSlot.update({ where: { id: original.slotId }, data: { status: 'BLOCKED' } });
+      const target = await freshOpenSlot(affiliationAId, new Date(start.getTime() + 3600000));
+      await request(server()).post('/v1/appointments/' + original.appointmentId + '/reschedule')
+        .set('Authorization', 'Bearer ' + patientToken)
+        .set('Idempotency-Key', randomUUID()).send({ newSlotId: target.id }).expect(201);
+      const list = await request(server()).get('/v1/doctors/' + doctorAId + '/slots')
+        .query({ clinicBranchId: branchAId, from: start.toISOString(), to: new Date(start.getTime() + 7200000).toISOString() }).expect(200);
+      expect(list.body.data.slots).toEqual([]);
+    }, 60000);
+
     it('still gates schedule-template admin CRUD to ADMIN only', async () => {
       await request(server()).get('/v1/schedule-templates').query({ affiliationId: affiliationAId }).set('Authorization', `Bearer ${doctorAToken}`).expect(403);
       await request(server()).get('/v1/schedule-templates').query({ affiliationId: affiliationAId }).set('Authorization', `Bearer ${adminToken}`).expect(200);

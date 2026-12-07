@@ -4,7 +4,7 @@ const patient = { id: 'patient-1', firstName: 'Sara', lastName: 'Ali', phoneMask
 
 function setup() {
   const prisma = {} as any;
-  const labOrders = { findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() };
+  const labOrders = { findBrandNamesByBranchIds: jest.fn().mockResolvedValue(new Map([['branch-1', 'Synthetic Lab']])),  findForPatient: jest.fn(), findForBranch: jest.fn(), findByDoctorId: jest.fn() };
   const labOrderItems = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labResults = { findByOrderId: jest.fn().mockResolvedValue([]) };
   const labOrderNotes = { findByOrderId: jest.fn().mockResolvedValue([]) };
@@ -75,9 +75,10 @@ describe('ListLabOrdersUseCase', () => {
     getActiveRoleMembership.execute.mockResolvedValue({ roleMembershipId: 'm-2', contextId: 'branch-1' });
     labOrders.findForBranch.mockResolvedValue([]);
 
-    await useCase.execute({}, staffActor);
+    await useCase.execute({ status: 'REJECTED', patientId: 'ignored-non-clinician' }, staffActor);
 
-    expect(labOrders.findForBranch).toHaveBeenCalledWith(expect.anything(), 'branch-1', expect.objectContaining({ limit: 21 }));
+    expect(labOrders.findForBranch).toHaveBeenCalledWith(expect.anything(), 'branch-1', expect.objectContaining({ limit: 21, status: 'REJECTED' }));
+    expect(labOrders.findForBranch.mock.calls[0][2]).not.toHaveProperty('patientId');
   });
 
   it('403s a LAB_STAFF actor with no active branch assignment', async () => {
@@ -121,11 +122,11 @@ describe('ListLabOrdersUseCase', () => {
     const { labOrders, resolveDoctorScope, useCase } = setup();
     labOrders.findByDoctorId.mockResolvedValue([]);
 
-    await useCase.execute({}, doctorActor);
+    await useCase.execute({ patientId: 'selected-patient', status: 'CANCELLED' }, doctorActor);
     await useCase.execute({}, assistantActor);
 
     expect(resolveDoctorScope.execute).toHaveBeenNthCalledWith(1, doctorActor);
-    expect(labOrders.findByDoctorId).toHaveBeenNthCalledWith(1, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 21 }), undefined);
+    expect(labOrders.findByDoctorId).toHaveBeenNthCalledWith(1, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 21, patientId: 'selected-patient', status: 'CANCELLED' }), undefined);
     expect(labOrders.findByDoctorId).toHaveBeenNthCalledWith(2, expect.anything(), 'doctor-user-1', expect.objectContaining({ limit: 21 }), 'assistant-user-1');
   });
 });

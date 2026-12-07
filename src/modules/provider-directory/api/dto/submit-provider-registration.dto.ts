@@ -89,6 +89,17 @@ export class SubmitProviderRegistrationDto {
   @IsNumber()
   consultation_fee: number;
 
+  // Optional for older installed clients; if supplied the service requires a complete pair.
+  @ApiPropertyOptional({ example: 30.0444 })
+  @IsOptional()
+  @IsNumber()
+  clinic_lat?: number;
+
+  @ApiPropertyOptional({ example: 31.2357 })
+  @IsOptional()
+  @IsNumber()
+  clinic_lng?: number;
+
   // --- Accepted for forward-compatibility with the shipped frontend payload; NOT persisted (ADR-005). ---
 
   @ApiPropertyOptional({ description: 'Split into User.first_name/last_name on the first whitespace (ADR-005 Part 34.2)' })

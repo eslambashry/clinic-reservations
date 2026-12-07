@@ -12,6 +12,7 @@ import { ListOrdersCursor, PharmacyOrderRepository } from '../infrastructure/pha
 import { buildPharmacyOrderDetail, PharmacyOrderDetail } from './pharmacy-order-detail.mapper';
 
 export interface ListPharmacyOrdersInput {
+  patientId?: string;
   status?: PharmacyOrderStatus;
   sort?: 'createdAt:asc' | 'createdAt:desc';
   cursor?: string;
@@ -74,7 +75,7 @@ export class ListPharmacyOrdersUseCase {
       rows = await this.pharmacyOrders.findForBranch(this.prisma, membership.contextId, page);
     } else if (actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF') {
       const scope = await this.resolveDoctorScope.execute(actor);
-      rows = await this.pharmacyOrders.findForDoctor(this.prisma, scope.doctorUserId, page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
+      rows = await this.pharmacyOrders.findForDoctor(this.prisma, scope.doctorUserId, input.patientId ? { ...page, patientId: input.patientId } : page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
     } else {
       throw new ForbiddenError('FORBIDDEN', 'صلاحيات حسابك لا تسمح بعرض طلبات الصيدلية.');
     }
@@ -83,7 +84,27 @@ export class ListPharmacyOrdersUseCase {
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const last = pageRows[pageRows.length - 1];
 
-    const orders = await Promise.all(pageRows.map((order) => this.enrich(order)));
+    // Only the patient or an already-scoped prescribing clinician can see
+    // the historical destination. A pharmacy's incoming queue cannot.
+    const canSeeRoutedNames = actor.contextType === 'PATIENT' || actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF';
+    const unassignedIds = canSeeRoutedNames
+      ? pageRows.filter((order) => !order.pharmacy_branch_id).map((order) => order.id)
+      : [];
+    const [pharmacyNames, routedPharmacyNames] = await Promise.all([
+      this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, pageRows.map((order) => order.pharmacy_branch_id)),
+      unassignedIds.length
+        ? this.pharmacyOrders.findSingleRoutedNamesByOrderIds(this.prisma, unassignedIds)
+        : Promise.resolve(new Map<string, string>()),
+    ]);
+    const orders = await Promise.all(pageRows.map((order) =>
+      this.enrich(
+        order,
+        order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null,
+        routedPharmacyNames.get(order.id) ?? null,
+        actor.contextType === 'PHARMACY_STAFF' && !order.pharmacy_branch_id &&
+          (order.status === 'REJECTED' || order.status === 'CANCELLED'),
+      ),
+    ));
 
     return {
       orders,
@@ -91,7 +112,7 @@ export class ListPharmacyOrdersUseCase {
     };
   }
 
-  private async enrich(order: PharmacyOrder): Promise<PharmacyOrderDetail> {
+  private async enrich(order: PharmacyOrder, pharmacyName: string | null, routedPharmacyName: string | null, branchHistoryOnly: boolean): Promise<PharmacyOrderDetail> {
     const [patient, prescription] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
@@ -107,6 +128,6 @@ export class ListPharmacyOrdersUseCase {
       doctorName = doctor ? [doctor.firstName, doctor.lastName].filter(Boolean).join(' ') || null : null;
     }
 
-    return buildPharmacyOrderDetail(order, patient, prescription, doctorName);
+    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName, routedPharmacyName, branchHistoryOnly);
   }
 }

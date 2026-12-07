@@ -7,6 +7,11 @@ import { generateSlotBoundaries, isoWeekdayOf, SlotBoundary } from '../domain/sl
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
 import { ScheduleTemplateRepository } from '../infrastructure/schedule-template.repository';
 
+export interface GenerateSlotsOptions {
+  /** When present, only affiliations with a recently written template are candidates. */
+  updatedSince?: Date;
+}
+
 export interface GenerateSlotsResult {
   affiliationsProcessed: number;
   slotsCreated: number;
@@ -34,8 +39,10 @@ export class GenerateSlotsUseCase {
     @Inject(ListSchedulableAffiliationsUseCase) private readonly listSchedulableAffiliations: ListSchedulableAffiliationsUseCase,
   ) {}
 
-  async execute(): Promise<GenerateSlotsResult> {
-    const affiliationIds = await this.scheduleTemplates.findDistinctAffiliationIds(this.prisma);
+  async execute(options: GenerateSlotsOptions = {}): Promise<GenerateSlotsResult> {
+    const affiliationIds = options.updatedSince
+      ? await this.scheduleTemplates.findDistinctAffiliationIds(this.prisma, options.updatedSince)
+      : await this.scheduleTemplates.findDistinctAffiliationIds(this.prisma);
     const schedulable = await this.listSchedulableAffiliations.execute(affiliationIds);
 
     const windowDates = this.rollingWindowDates();

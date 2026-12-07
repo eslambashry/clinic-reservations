@@ -72,10 +72,14 @@ export class ScheduleTemplateRepository {
     });
   }
 
-  /** File 12 Part 33.9/33.10 — the slot-generation job's own entry point: every affiliation currently owning at least one template. */
-  findDistinctAffiliationIds(db: Prisma.TransactionClient): Promise<string[]> {
+  /** Full nightly sweep, or just affiliations with a recently created/updated template. */
+  findDistinctAffiliationIds(db: Prisma.TransactionClient, updatedSince?: Date): Promise<string[]> {
     return db.scheduleTemplate
-      .findMany({ distinct: ['doctor_clinic_affiliation_id'], select: { doctor_clinic_affiliation_id: true } })
+      .findMany({
+        ...(updatedSince ? { where: { updated_at: { gte: updatedSince } } } : {}),
+        distinct: ['doctor_clinic_affiliation_id'],
+        select: { doctor_clinic_affiliation_id: true },
+      })
       .then((rows) => rows.map((row) => row.doctor_clinic_affiliation_id));
   }
 

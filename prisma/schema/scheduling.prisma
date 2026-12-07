@@ -25,7 +25,7 @@ model AppointmentSlot {
   version                      Int                     @default(1)
   holds                        AppointmentHold[]
   affiliation                  DoctorClinicAffiliation @relation(fields: [doctor_clinic_affiliation_id], references: [id], onDelete: Cascade)
-  appointment                  Appointment?
+  appointments                 Appointment[]
 
   @@unique([doctor_clinic_affiliation_id, start_at])
   @@index([end_at])
@@ -57,6 +57,8 @@ model AppointmentHold {
   /// online payment at a time (a retried initiate reuses the same intent,
   /// see `InitiateOnlineAppointmentPaymentUseCase`).
   payment_intent_id               String?         @unique @db.Uuid
+  /// Service fee snapshotted from the SERVICE_FEE policy at hold time; confirm/online payment charge exactly this. `null` = legacy hold (falls back to the current policy).
+  service_fee                     Decimal?        @db.Decimal(10, 2)
   patient                         User            @relation(fields: [patient_id], references: [id], onDelete: Cascade)
   rescheduled_from_appointment    Appointment?    @relation("HoldReschedulesAppointment", fields: [rescheduled_from_appointment_id], references: [id])
   slot                            AppointmentSlot @relation(fields: [slot_id], references: [id], onDelete: Cascade)
@@ -66,9 +68,12 @@ model AppointmentHold {
   @@map("appointment_holds")
 }
 
+/// DB-only invariant: one appointment that still occupies a slot. The partial
+/// unique index excludes CANCELLED/RESCHEDULED so their history remains while
+/// another patient books the released slot. Prisma 5 cannot represent it.
 model Appointment {
   id                              String                  @id @default(uuid()) @db.Uuid
-  slot_id                         String                  @unique @db.Uuid
+  slot_id                         String                  @db.Uuid
   patient_id                      String                  @db.Uuid
   doctor_clinic_affiliation_id    String                  @db.Uuid
   status                          AppointmentStatus       @default(HELD)
@@ -93,11 +98,13 @@ model Appointment {
   rescheduled_to                  Appointment[]           @relation("RescheduledFrom")
   slot                            AppointmentSlot         @relation(fields: [slot_id], references: [id])
   encounters                      Encounter[]
+  reviews                         Review[]
   /// File 12 Part 51 — optional provider clinical requests written during this visit.
   prescriptions                   Prescription[]
   lab_orders                      LabOrder[]
   pharmacy_orders                 PharmacyOrder[]
 
+  @@index([slot_id])
   @@index([patient_id, status])
   @@index([status, visit_status])
   @@map("appointments")

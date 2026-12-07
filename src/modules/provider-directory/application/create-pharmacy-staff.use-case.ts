@@ -52,12 +52,15 @@ export class CreatePharmacyStaffUseCase {
   ): Promise<ProvisionedPharmacyStaffResponse> {
     return this.prisma.$transaction(
       async (tx) => {
+        await this.staffAssignments.acquireProvisioningLock(tx, pharmacyId);
         const pharmacy = await this.pharmacies.findById(tx, pharmacyId);
         if (!pharmacy || pharmacy.deleted_at) {
           throw new NotFoundError('Pharmacy', pharmacyId);
         }
 
-        await this.staffAssignments.acquireProvisioningLock(tx, pharmacyId);
+        if (pharmacy.status !== 'VERIFIED') {
+          throw new BusinessRuleError('PROVIDER_VERIFICATION_REQUIRED', 'يجب توثيق الجهة قبل إنشاء حساب المسؤول.');
+        }
 
         const branches = await this.branches.findByPharmacyId(tx, pharmacyId);
         if (branches.length === 0) {

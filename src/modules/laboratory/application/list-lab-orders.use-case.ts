@@ -18,6 +18,7 @@ import { ListOrdersCursor, LabOrderRepository } from '../infrastructure/lab-orde
 import { LabResultRepository } from '../infrastructure/lab-result.repository';
 
 export interface ListLabOrdersInput {
+  patientId?: string;
   status?: LabOrderStatus;
   sort?: 'createdAt:asc' | 'createdAt:desc';
   cursor?: string;
@@ -72,7 +73,7 @@ export class ListLabOrdersUseCase {
       rows = await this.labOrders.findForBranch(this.prisma, membership.contextId, page);
     } else if (actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF') {
       const scope = await this.resolveDoctorScope.execute(actor);
-      rows = await this.labOrders.findByDoctorId(this.prisma, scope.doctorUserId, page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
+      rows = await this.labOrders.findByDoctorId(this.prisma, scope.doctorUserId, input.patientId ? { ...page, patientId: input.patientId } : page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
     } else {
       throw new ForbiddenError('FORBIDDEN', 'صلاحيات حسابك لا تسمح بعرض طلبات التحاليل.');
     }
@@ -97,7 +98,10 @@ export class ListLabOrdersUseCase {
    * documents.
    */
   private async enrichAll(rows: LabOrder[]): Promise<LabOrderDetail[]> {
-    const custodyByOrder = await this.getCustodyEvents.executeForOrders(this.prisma, rows.map((r) => r.id));
+    const [custodyByOrder, labNames] = await Promise.all([
+      this.getCustodyEvents.executeForOrders(this.prisma, rows.map((row) => row.id)),
+      this.labOrders.findBrandNamesByBranchIds(this.prisma, rows.map((row) => row.lab_branch_id)),
+    ]);
 
     return Promise.all(
       rows.map(async (order) => {
@@ -123,7 +127,7 @@ export class ListLabOrdersUseCase {
           r.file_url ? { ...r, file_url: this.mediaStorage.getSignedUrl(r.file_url, MEDIA_CONSTANTS.SIGNED_URL_TTL_SECONDS) } : r,
         );
 
-        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails);
+        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null);
       }),
     );
   }

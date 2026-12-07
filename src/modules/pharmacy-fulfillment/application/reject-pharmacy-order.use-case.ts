@@ -20,14 +20,7 @@ export interface RejectPharmacyOrderInput {
 
 export interface RejectPharmacyOrderResult {
   pharmacyOrderId: string;
-  /**
-   * The order's real status after this call. Declining an unclaimed broadcast
-   * doesn't touch the order row at all (it's still open to other branches),
-   * so this stays `RECEIVED` — there is no `DECLINED` member on
-   * `PharmacyOrderStatus`, only the per-branch `BroadcastResponse` changes.
-   * `REJECTED` only when this branch's already-claimed order was rejected
-   * outright.
-   */
+  /** Global status; a branch decline only closes an unclaimed order after all routes decline. */
   status: PharmacyOrderStatus;
 }
 
@@ -37,10 +30,7 @@ export interface RejectPharmacyOrderResult {
  * accept step" reasoning as `submit-pharmacy-order-quote.use-case.ts`):
  *
  * - This branch's own broadcast row is still unresponded: this is a
- *   **decline** — marks it `DECLINED` (File 11 line 456's "loser simply sees
- *   the order disappear from their queue"; the order row itself is
- *   untouched, whatever its current claim state). No `reason`/`note`
- *   persisted — declines were never modeled as carrying one.
+ *   decline is branch-local unless all recipients explicitly decline.
  * - Already claimed by this branch, still `UNDER_REVIEW` (not yet quoted):
  *   this is the original whole-order **reject** (`--> REJECTED`, File 11
  *   Part 14), the flow the old item-based quote endpoint used to reach only
@@ -66,14 +56,15 @@ export class RejectPharmacyOrderUseCase {
     @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
 
-  async execute(pharmacyOrderId: string, input: RejectPharmacyOrderInput, actor: AccessTokenPayload): Promise<RejectPharmacyOrderResult> {
-    const membership = await this.getActiveRoleMembership.execute(actor.sub, 'PHARMACY_STAFF');
+  async execute(pharmacyOrderId: string, input: RejectPharmacyOrderInput, actor: AccessTokenPayload, broadcastOnly = false): Promise<RejectPharmacyOrderResult> {
+    const membership = await this.getActiveRoleMembership.executeByRoleMembershipId(actor.roleMembershipId, 'PHARMACY_STAFF');
     if (!membership || !membership.contextId) {
       throw new ForbiddenError('FORBIDDEN', 'هذا الحساب غير مرتبط بفرع صيدلية نشِط.');
     }
     const branchId = membership.contextId;
 
     return this.prisma.$transaction(async (tx) => {
+      await this.pharmacyOrders.lockForPrescriptionAccess(tx, pharmacyOrderId);
       const order = await this.pharmacyOrders.findById(tx, pharmacyOrderId);
       if (!order) {
         throw new NotFoundError('PharmacyOrder', pharmacyOrderId);
@@ -99,9 +90,23 @@ export class RejectPharmacyOrderUseCase {
           resourceId: pharmacyOrderId,
         });
 
+        if (order.status === 'RECEIVED' && !order.pharmacy_branch_id &&
+          await this.pharmacyOrders.closeIfEveryBranchDeclined(tx, pharmacyOrderId)) {
+          await this.outbox.emit(tx, 'PharmacyOrderRejected', { pharmacyOrderId, patientId: order.patient_id });
+          if (order.created_by_user_id) {
+            await this.outbox.emit(tx, 'ProviderPharmacyOrderStatusChanged', {
+              pharmacyOrderId, status: 'REJECTED', recipientUserId: order.created_by_user_id,
+            });
+          }
+          return { pharmacyOrderId, status: 'REJECTED' as const };
+        }
         return { pharmacyOrderId, status: order.status };
       }
 
+      if (broadcastOnly) {
+        if (!broadcast) throw new NotFoundError('PharmacyOrderBroadcast', pharmacyOrderId);
+        throw new ConflictError('BROADCAST_ALREADY_RESPONDED', 'سبق لهذا الفرع الرد على هذا الطلب.');
+      }
       if (order.pharmacy_branch_id !== branchId) {
         throw new NotFoundError('PharmacyOrder', pharmacyOrderId);
       }

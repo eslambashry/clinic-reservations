@@ -150,19 +150,42 @@ class EnvironmentVariables {
    * explicitly chosen provider with no key would otherwise only fail on the
    * first OTP request.
    */
-  @IsIn(['', 'logging', 'authlie'])
+  @IsIn(['', 'logging', 'smsmisr', 'beon'])
   @IsOptional()
-  OTP_PROVIDER?: '' | 'logging' | 'authlie';
+  SMS_PROVIDER?: '' | 'logging' | 'smsmisr' | 'beon';
 
-  /** Bearer API key from the Authlie dashboard's API Keys page. Server-side only, never logged. */
+  /** Organization API token for the BeOn OTP endpoint, not the SMS Inbox webhook token. */
   @IsString()
   @IsOptional()
-  AUTHLIE_API_KEY?: string;
+  BEON_OTP_TOKEN?: string;
 
-  /** Defaults to `https://app.authlie.com` when unset. */
+  /** SMS Misr `environment`: `test` (default — nothing is delivered) or `live` (needs an approved sender + template). */
+  @IsIn(['', 'test', 'live'])
+  @IsOptional()
+  SMSMISR_ENVIRONMENT?: '' | 'test' | 'live';
+
+  /** From the SMS Misr console's API settings — not the account login. */
   @IsString()
   @IsOptional()
-  AUTHLIE_BASE_URL?: string;
+  SMSMISR_USERNAME?: string;
+
+  @IsString()
+  @IsOptional()
+  SMSMISR_PASSWORD?: string;
+
+  /** Sender Token of the approved sender name. */
+  @IsString()
+  @IsOptional()
+  SMSMISR_SENDER?: string;
+
+  /**
+   * Token of the one approved OTP template, shared by login/signup and
+   * password-reset codes. Optional: unset means OTPs go out as free text
+   * through SMS Misr's SMS API (for use while the template awaits approval).
+   */
+  @IsString()
+  @IsOptional()
+  SMSMISR_OTP_TEMPLATE?: string;
 
   @Type(() => Number)
   @IsInt()
@@ -184,8 +207,14 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
     throw new Error(`Invalid environment configuration:\n${messages}`);
   }
 
-  if (validated.OTP_PROVIDER === 'authlie' && !validated.AUTHLIE_API_KEY) {
-    throw new Error('Invalid environment configuration:\nAUTHLIE_API_KEY is required when OTP_PROVIDER=authlie');
+  if (validated.SMS_PROVIDER === 'smsmisr') {
+    const smsMisrErrors = smsMisrConfigErrors(validated);
+    if (smsMisrErrors.length > 0) {
+      throw new Error(`Invalid environment configuration:\n${smsMisrErrors.join('\n')}`);
+    }
+  }
+  if (validated.SMS_PROVIDER === 'beon' && !validated.BEON_OTP_TOKEN?.trim()) {
+    throw new Error('Invalid environment configuration: BEON_OTP_TOKEN is required when SMS_PROVIDER=beon');
   }
   if (validated.NODE_ENV === NodeEnv.Production) {
     const blockers: string[] = [];
@@ -222,9 +251,12 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
       );
     }
 
-    // LoggingOtpProvider would silently swallow every OTP in production.
-    if (validated.OTP_PROVIDER !== 'authlie') {
-      blockers.push('OTP_PROVIDER must be authlie (the logging OTP provider is development-only)');
+    // LoggingOtpSender would silently swallow every OTP in production.
+    if (validated.SMS_PROVIDER !== 'smsmisr' && validated.SMS_PROVIDER !== 'beon') {
+      blockers.push('SMS_PROVIDER must be smsmisr or beon (the logging OTP sender is development-only)');
+    } else if (validated.SMS_PROVIDER === 'smsmisr' && validated.SMSMISR_ENVIRONMENT !== 'live') {
+      // SMS Misr's test environment accepts requests but delivers nothing.
+      blockers.push('SMSMISR_ENVIRONMENT must be live (the test environment delivers no SMS)');
     }
 
     if (blockers.length > 0) {

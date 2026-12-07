@@ -84,6 +84,27 @@ describe('GetDoctorUseCase', () => {
     ]);
   });
 
+  it('reports a pending clinic and missing GPS pin to admin only', async () => {
+    const { doctors, affiliations, useCase } = setup();
+    doctors.findByIdWithUser.mockResolvedValue(doctor());
+    affiliations.findByDoctorId.mockResolvedValue([affiliation({
+      clinic_branch: {
+        status: 'VERIFIED', clinic_id: 'clinic-1', iana_timezone: 'Africa/Cairo',
+        address: { line1: 'Test address', city: 'Cairo', geo_lat: null, geo_lng: null, deleted_at: null },
+        clinic: { status: 'PENDING', deleted_at: null, brand_name: 'Test Clinic' },
+      },
+    })]);
+    const admin = await useCase.execute('d1', 'ADMIN');
+    expect(admin).toHaveProperty('directoryReadiness', expect.objectContaining({
+      visibleInSearch: false,
+      visibleInNearbySearch: false,
+      branches: [expect.objectContaining({ clinicId: 'clinic-1', clinicStatus: 'PENDING', location: null })],
+    }));
+    const patient = await useCase.execute('d1', 'PATIENT');
+    expect(patient).not.toHaveProperty('directoryReadiness');
+    expect(patient.affiliations).toEqual([]);
+  });
+
   it('returns a VERIFIED doctor to an anonymous caller, filtered to visible affiliations only', async () => {
     const { doctors, affiliations, useCase } = setup();
     doctors.findByIdWithUser.mockResolvedValue(doctor());

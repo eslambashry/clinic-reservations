@@ -37,6 +37,7 @@ export interface ListOrdersPage {
   limit: number;
   sortDirection: 'asc' | 'desc';
   status?: LabOrderStatus;
+  patientId?: string;
 }
 
 /** Keyset cursor filter, direction-aware — mirrors `PharmacyOrderRepository`'s own helper exactly. */
@@ -52,6 +53,23 @@ function cursorFilter(cursor: ListOrdersCursor | undefined, direction: 'asc' | '
 
 @Injectable()
 export class LabOrderRepository {
+  /** Public organization names of assigned branches; one query per read page. */
+  async findBrandNamesByBranchIds(db: Prisma.TransactionClient, ids: readonly (string | null)[]): Promise<Map<string, string>> {
+    const branchIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    if (branchIds.length === 0) return new Map();
+
+    const rows = await db.labBranch.findMany({
+      where: { id: { in: branchIds } },
+      select: { id: true, laboratory: { select: { brand_name: true, legal_name: true } } },
+    });
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      const name = row.laboratory.brand_name.trim() || row.laboratory.legal_name.trim();
+      if (name) names.set(row.id, name);
+    }
+    return names;
+  }
+
   create(db: Prisma.TransactionClient, input: NewLabOrder): Promise<LabOrder> {
     return db.labOrder.create({
       data: {
@@ -83,6 +101,7 @@ export class LabOrderRepository {
         AND: [
           { doctor_id: doctorUserId },
           ...(createdByUserId ? [{ created_by_user_id: createdByUserId }] : []),
+          ...(page.patientId ? [{ patient_id: page.patientId }] : []),
           ...(page.status ? [{ status: page.status }] : []),
           ...cursorFilter(page.cursor, page.sortDirection),
         ],

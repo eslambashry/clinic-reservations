@@ -1,4 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 export class RecordResultDto {
@@ -23,6 +24,7 @@ export class RecordResultDto {
   /** Optional — defaults to the actual uploaded file size when omitted. */
   @ApiPropertyOptional({ minimum: 1 })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value))
   @IsInt()
   @Min(1)
   @Max(1_000_000)

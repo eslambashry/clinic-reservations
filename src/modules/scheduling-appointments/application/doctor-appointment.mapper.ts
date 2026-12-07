@@ -1,5 +1,5 @@
 import { AppointmentStatus, PaymentMethod, VisitStatus } from '@prisma/client';
-import { computeRemainingBalance } from '../../payments/domain/payment-money.rules';
+// import { computeRemainingBalance } from '../../payments/domain/payment-money.rules'; (used only by the disabled block below)
 import { AppointmentWithDoctorView } from '../infrastructure/appointment.repository';
 
 /**
@@ -16,9 +16,10 @@ import { AppointmentWithDoctorView } from '../infrastructure/appointment.reposit
 export interface DoctorAppointmentPayment {
   method: PaymentMethod;
   currency: string;
-  fullAmount: string;
-  paidAmount: string;
-  remainingBalance: string;
+  /** Service fee the patient paid (decimal string). */
+  serviceFee: string;
+  // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
+  // fullAmount: string; paidAmount: string; remainingBalance: string; refundedAmount?: string; cancellationFee?: string;
 }
 
 /**
@@ -58,8 +59,9 @@ export interface DoctorAppointmentSummary {
   cancelledReason: string | null;
   cancelledBy: string | null;
   rescheduledFromAppointmentId: string | null;
-  /** `null` only when the appointment has no payment intent on record. */
-  payment: DoctorAppointmentPayment | null;
+  // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
+  // /** `null` only when the appointment has no payment intent on record. */
+  // payment: DoctorAppointmentPayment | null;
   createdAt: Date;
 }
 
@@ -68,11 +70,26 @@ function fullName(user: { first_name: string | null; last_name: string | null })
 }
 
 interface AppointmentPaymentSource {
-  payment_intent: { method: PaymentMethod; amount: { toFixed(digits: number): string }; full_amount: { toFixed(digits: number): string } | null; currency: string } | null;
+  payment_intent: {
+    method: PaymentMethod;
+    amount: { toFixed(digits: number): string };
+    full_amount: { toFixed(digits: number): string } | null;
+    currency: string;
+    refunds?: { amount: { toFixed(digits: number): string }; status: string }[];
+  } | null;
   remaining_balance: { toFixed(digits: number): string } | null;
 }
 
 /** Shared by both the doctor view and the patient-facing `AppointmentSummary` — same payment shape, same intent row, just exposed on two different response DTOs. */
+export function toAppointmentPayment(appointment: AppointmentPaymentSource): DoctorAppointmentPayment | null {
+  const intent = appointment.payment_intent;
+  if (!intent) return null;
+  // Fee-only flow: the only money in the app is the service fee; consult fee / remaining balance / refunds are not exposed.
+  return { method: intent.method, currency: intent.currency, serviceFee: intent.amount.toFixed(2) };
+}
+
+// DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
+/*
 export function toAppointmentPayment(appointment: AppointmentPaymentSource): DoctorAppointmentPayment | null {
   const intent = appointment.payment_intent;
   if (!intent) return null;
@@ -83,6 +100,7 @@ export function toAppointmentPayment(appointment: AppointmentPaymentSource): Doc
   }
 
   const paidAmount = intent.amount.toFixed(2);
+  const refund = summarizeRefund(intent.amount, intent.refunds);
   // `full_amount` is null on intents created before partial payments existed,
   // where `amount` was always the whole fee.
   const fullAmount = (intent.full_amount ?? intent.amount).toFixed(2);
@@ -92,6 +110,25 @@ export function toAppointmentPayment(appointment: AppointmentPaymentSource): Doc
     fullAmount,
     paidAmount,
     remainingBalance: appointment.remaining_balance?.toFixed(2) ?? computeRemainingBalance(fullAmount, paidAmount),
+    ...refund,
+  };
+}
+
+*/
+
+/** Sums the completed refunds on an intent; the fee kept is what was paid minus what went back. `{}` when nothing was refunded. */
+function summarizeRefund(
+  paid: { toFixed(digits: number): string },
+  refunds: { amount: { toFixed(digits: number): string }; status: string }[] | undefined,
+): { refundedAmount?: string; cancellationFee?: string } {
+  const completed = (refunds ?? []).filter((refund) => refund.status === 'COMPLETED');
+  if (completed.length === 0) return {};
+  // Cents, so the sum and the difference stay exact.
+  const refundedCents = completed.reduce((total, refund) => total + Math.round(Number(refund.amount.toFixed(2)) * 100), 0);
+  const paidCents = Math.round(Number(paid.toFixed(2)) * 100);
+  return {
+    refundedAmount: (refundedCents / 100).toFixed(2),
+    cancellationFee: (Math.max(paidCents - refundedCents, 0) / 100).toFixed(2),
   };
 }
 
@@ -119,7 +156,8 @@ export function toDoctorAppointmentSummary(appointment: AppointmentWithDoctorVie
     cancelledReason: appointment.cancelled_reason,
     cancelledBy: appointment.cancelled_by,
     rescheduledFromAppointmentId: appointment.rescheduled_from_appointment_id,
-    payment: toAppointmentPayment(appointment),
+    // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
+    // payment: toAppointmentPayment(appointment),
     createdAt: appointment.created_at,
   };
 }
