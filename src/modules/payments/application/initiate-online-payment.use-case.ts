@@ -19,7 +19,7 @@ export interface InitiateOnlinePaymentInput {
   /** Unique per intent (e.g. `hold:<holdId>`, `topup:<walletTransactionId>`) — ignored on retry. */
   idempotencyKey: string;
   customer: PaymentCustomerInfo;
-  /** `MOBILE_WALLET` only: Fawry's `debitMobileWalletNo` (the wallet-linked number). Fawry picks the wallet from it — no provider is sent. */
+  /** `MOBILE_WALLET` only: the wallet-linked number sent to Paymob (File 12 Part 57). Paymob picks the wallet from it — no provider is sent. */
   walletMobileNumber?: string;
   /**
    * File 12 Part 51: the same deadline the caller already computed for its
@@ -42,6 +42,8 @@ export interface InitiateOnlinePaymentInput {
 
 export interface PreparedOnlinePayment {
   paymentIntentId: string;
+  /** The intent's `payable_id` (for an appointment: the id the webhook will create the appointment under). On a retry it is the FIRST attempt's. */
+  payableId: string;
   paymentAttemptId: string;
   method: OnlinePaymentMethod;
   gatewayInput: {
@@ -82,12 +84,11 @@ export interface CompletedOnlinePayment {
  * (`InitiateOnlineAppointmentPaymentUseCase`, `InitiateWalletTopUpUseCase`)
  * for the two-transaction pattern this implies.
  *
- * Routing (File 12 Part 55): `CARD` → `PaymentGatewayPort` (Paymob);
- * `FAWRY` (PayAtFawry) and `MOBILE_WALLET` (MWALLET Request-to-Pay) →
- * `FawryGatewayPort`, a single charge call each. Paymob gets the attempt's
- * UUID as its merchant reference; Fawry gets the attempt's numeric
- * `fawry_merchant_ref_num`, because Fawry documents `merchantRefNum` as an
- * Integer.
+ * Routing (File 12 Part 57): `CARD` and `MOBILE_WALLET` →
+ * `PaymentGatewayPort` (Paymob); `FAWRY` (PayAtFawry) → `FawryGatewayPort`.
+ * Paymob gets the attempt's UUID as its merchant reference; Fawry gets the
+ * attempt's numeric `fawry_merchant_ref_num`, because Fawry documents
+ * `merchantRefNum` as an Integer.
  */
 @Injectable()
 export class InitiateOnlinePaymentUseCase {
@@ -119,11 +120,13 @@ export class InitiateOnlinePaymentUseCase {
     // its own transaction id. Paymob is sent this UUID; Fawry is sent the
     // DB-assigned numeric `fawry_merchant_ref_num` instead (File 12 Part 55).
     const attempt = await this.paymentAttempts.create(tx, { id: attemptId, paymentIntentId: intent.id, gatewayReference: attemptId });
-    const merchantReference = input.method === 'CARD' ? attemptId : attempt.fawry_merchant_ref_num.toString();
+    // Paymob (CARD, MOBILE_WALLET) gets the UUID; Fawry gets the numeric ref.
+    const merchantReference = input.method === 'FAWRY' ? attempt.fawry_merchant_ref_num.toString() : attemptId;
 
     return {
       paymentIntentId: intent.id,
       paymentAttemptId: attemptId,
+      payableId: intent.payable_id,
       method: input.method,
       gatewayInput: {
         merchantReference,
@@ -157,18 +160,18 @@ export class InitiateOnlinePaymentUseCase {
       return { metadata: result as unknown as Prisma.InputJsonValue, referenceCode: result.referenceCode };
     }
 
-    // MOBILE_WALLET: Fawry MWALLET Request-to-Pay. The DTO already requires a
-    // valid number; this guard covers any other caller. The response carries
-    // no redirect — the patient approves in their wallet app, and the payment
-    // only counts once a verified Fawry notification says PAID.
+    // MOBILE_WALLET: Paymob wallet (File 12 Part 57). The DTO already requires
+    // a valid number; this guard covers any other caller. The patient approves
+    // on Paymob's hosted page (`redirectUrl`), and the payment only counts once
+    // a verified Paymob webhook says it succeeded.
     if (!gatewayInput.walletMobileNumber) {
       throw new DomainError(400, 'WALLET_INFO_REQUIRED', 'أدخل رقم الهاتف المرتبط بالمحفظة الإلكترونية.');
     }
-    const result = await this.fawryGateway.initiateMobileWalletPayment({
+    const result = await this.gateway.initiateMobileWalletPayment({
       ...gatewayInput,
-      debitMobileWalletNo: gatewayInput.walletMobileNumber,
+      walletMobileNumber: gatewayInput.walletMobileNumber,
     });
-    return { metadata: result as unknown as Prisma.InputJsonValue, referenceCode: result.referenceCode };
+    return { metadata: result as unknown as Prisma.InputJsonValue, redirectUrl: result.redirectUrl };
   }
 
   async completeSuccess(tx: Prisma.TransactionClient, paymentAttemptId: string, metadata: Prisma.InputJsonValue): Promise<void> {

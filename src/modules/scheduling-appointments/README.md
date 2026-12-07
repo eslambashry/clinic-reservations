@@ -59,15 +59,18 @@ wallet, DEC-001 = Paymob): `POST /v1/appointments/{holdId}/payments`
 (`InitiateOnlineAppointmentPaymentUseCase`) initiates a `CARD`/`FAWRY`/
 `MOBILE_WALLET` payment against a hold — extends the hold to that method's
 window (15 min Fawry / 10 min mobile wallet / unchanged 5 min card) and
-returns the client-facing card iframe URL (`CARD`) or Fawry reference
-(`FAWRY` code to pay; for `MOBILE_WALLET`, the MWALLET order reference — the
-patient approves in their wallet app, there is no redirect). The
+returns the client-facing Paymob `redirectUrl` (`CARD` iframe, or since File 12
+Part 57 the `MOBILE_WALLET` approval page) or Fawry reference (`FAWRY`, currently
+disabled in the DTO), plus `appointmentId` for the client to poll
+(`GET /v1/appointments/{appointmentId}`: 404 until the webhook confirms).
+Paymob then redirects to `GET /v1/payments/paymob/return` (static page, never a
+confirmation; see `docs/MOBILE_PAYMOB_PAYMENTS.md`). The
 patient-facing Fawry payload is `{ customer: { phone } }`; it does not
 accept first name, last name, or email. `MOBILE_WALLET` additionally
 requires `walletMobileNumber` (`01XXXXXXXXX`/`+201XXXXXXXXX`); the old
-`walletProvider` field is accepted and ignored (File 12 Part 55).
-`billingData` is required only for the Paymob `CARD` method (still accepted
-and ignored for the Fawry methods). The Fawry adapter does not
+`walletProvider` field is accepted and ignored (Paymob picks the wallet from
+the number). `billingData` is required for `CARD` and optional for
+`MOBILE_WALLET` (both Paymob; placeholders are sent when it is omitted). The Fawry adapter does not
 forward patient billing names/email; its provider-required email field uses
 a non-personal system address. The endpoint response echoes the authoritative
 charge `amount` and `currency`, including the stored amount on an idempotent

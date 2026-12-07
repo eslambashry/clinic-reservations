@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FinanceController } from './api/finance.controller';
+import { PaymobReturnController } from './api/paymob-return.controller';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { ProviderPayoutsController } from './api/provider-payouts.controller';
 import { WithdrawalsController } from './api/withdrawals.controller';
@@ -69,15 +70,17 @@ import { AuditModule } from '../audit/audit.module';
  * `FAWRY_GATEWAY`/`FawryPaymentGatewayAdapter`: `FAWRY` moved off Paymob to
  * a direct FawryPay integration — Paymob's current docs no longer show
  * Fawry as a supported method (see `PaymentGatewayPort`'s doc comment).
- * File 12 Part 55 (2026-10-05) moved `MOBILE_WALLET` there too (Fawry
- * MWALLET Request-to-Pay); `PAYMENT_GATEWAY` (Paymob) is card only now.
+ * File 12 Part 57 (2026-12-07) moved `MOBILE_WALLET` back to Paymob, so
+ * `PAYMENT_GATEWAY` (Paymob) handles `CARD` and `MOBILE_WALLET`, and Fawry
+ * handles `FAWRY` only. `PaymobReturnController` serves the static page
+ * Paymob redirects the patient to after paying (never a confirmation).
  * Exported the same way `PAYMENT_GATEWAY` already was, for the same callers.
  */
 @Module({
   imports: [AuditModule],
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // controllers: [WalletController, FinanceController, ProviderPayoutsController],
-  controllers: [WalletController, FinanceController, WithdrawalsController],
+  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController],
   providers: [
     PaymentIntentRepository,
     PaymentAttemptRepository,

@@ -1,15 +1,15 @@
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 
 /**
- * File 12 Part 50 / DEC-001: the Paymob port, **card only** since File 12
- * Part 55 (2026-10-05). Mirrors the `OtpProviderPort` shape (File 12 Part
+ * File 12 Part 50 / DEC-001: the Paymob port — `CARD` and, since File 12
+ * Part 57 (2026-12-07), `MOBILE_WALLET` again. Mirrors the `OtpProviderPort` shape (File 12 Part
  * 04) — use-cases depend on this interface only. The bound implementation
  * (`PaymobPaymentGatewayAdapter`) is a real integration against Paymob's
  * Accept API; it fails at call time with `PAYMENT_GATEWAY_NOT_CONFIGURED`
  * if the env vars are unset, never with a fake success.
  *
- * `FAWRY` and `MOBILE_WALLET` are NOT on this port: both go through the
- * direct FawryPay integration (`FawryGatewayPort`, `fawry-gateway.port.ts`).
+ * `FAWRY` is NOT on this port: it goes through the direct FawryPay
+ * integration (`FawryGatewayPort`, `fawry-gateway.port.ts`).
  * `PaymentIntent.method` is the routing discriminator that
  * `InitiateOnlinePaymentUseCase`, the cancel/late-refund use-cases, and
  * `ProcessPaymentWebhookUseCase` use to pick the port.
@@ -71,6 +71,18 @@ export interface InitiatedCardPayment {
   redirectUrl: string;
 }
 
+/** File 12 Part 57: Paymob mobile wallet (Vodafone/Etisalat/Orange Cash through one aggregator integration — Paymob picks the wallet from the number). */
+export interface InitiateMobileWalletPaymentInput extends InitiatePaymentInput {
+  /** The wallet-linked mobile number — never a PIN/OTP; the wallet's own page handles approval, this backend never sees a wallet credential. */
+  walletMobileNumber: string;
+}
+
+export interface InitiatedMobileWalletPayment {
+  gatewayReference: string;
+  /** Paymob-hosted page where the patient approves the payment (the wallet PIN/OTP is entered there, never in our app). */
+  redirectUrl: string;
+}
+
 export interface ParsedWebhookEvent {
   /**
    * The merchant reference the gateway echoes back — the join key to our
@@ -103,6 +115,7 @@ export interface GatewayTransactionInquiry {
 
 export interface PaymentGatewayPort {
   initiateCardPayment(input: InitiatePaymentInput): Promise<InitiatedCardPayment>;
+  initiateMobileWalletPayment(input: InitiateMobileWalletPaymentInput): Promise<InitiatedMobileWalletPayment>;
 
   /**
    * File 11 Part 06 / this task's security requirements: never trust a

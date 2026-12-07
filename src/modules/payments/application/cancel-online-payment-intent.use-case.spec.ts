@@ -46,14 +46,15 @@ describe('CancelOnlinePaymentIntentUseCase', () => {
       expect(result).toEqual({ method: 'FAWRY', fawryReferenceNumber: '963455678' });
     });
 
-    it('treats a MOBILE_WALLET intent like FAWRY: resolves Fawry\'s reference for the upstream cancel (File 12 Part 55)', async () => {
+    it('treats a MOBILE_WALLET intent like CARD (Paymob, File 12 Part 57): cancels it with no Fawry reference to cancel upstream', async () => {
       const { paymentIntents, paymentAttempts, useCase } = setup();
       paymentIntents.findById.mockResolvedValue({ id: 'intent-1', version: 1, method: 'MOBILE_WALLET' });
-      paymentAttempts.findLatestByPaymentIntentId.mockResolvedValue({ metadata: { gatewayReference: '4242', referenceCode: '7700123' } });
 
       const result = await useCase.execute(buildTx(), 'intent-1');
 
-      expect(result).toEqual({ method: 'MOBILE_WALLET', fawryReferenceNumber: '7700123' });
+      expect(paymentIntents.markCancelled).toHaveBeenCalled();
+      expect(paymentAttempts.findLatestByPaymentIntentId).not.toHaveBeenCalled();
+      expect(result).toEqual({ method: 'MOBILE_WALLET', fawryReferenceNumber: null });
     });
 
     it('resolves a null referenceCode for a FAWRY intent with no attempt/metadata on record', async () => {
@@ -76,12 +77,12 @@ describe('CancelOnlinePaymentIntentUseCase', () => {
       expect(fawryGateway.cancelUnpaidOrder).toHaveBeenCalledWith('963455678');
     });
 
-    it('calls cancelUnpaidOrder for a MOBILE_WALLET intent with a resolved reference number', async () => {
+    it('never calls Fawry for a MOBILE_WALLET intent (Paymob since File 12 Part 57)', async () => {
       const { fawryGateway, useCase } = setup();
 
       await useCase.notifyGatewayIfNeeded({ method: 'MOBILE_WALLET', fawryReferenceNumber: '7700123' });
 
-      expect(fawryGateway.cancelUnpaidOrder).toHaveBeenCalledWith('7700123');
+      expect(fawryGateway.cancelUnpaidOrder).not.toHaveBeenCalled();
     });
 
     it('is a no-op for null (no intent was found/cancelled)', async () => {

@@ -69,7 +69,7 @@ export class AppointmentsController {
   @UseInterceptors(IdempotencyInterceptor)
   @ApiOperation({
     summary:
-      'Initiate a CARD/FAWRY/MOBILE_WALLET payment against a hold (File 12 Part 50.1) — extends the hold to that method\'s window (15 min Fawry / 10 min mobile wallet / 5 min card) and returns whatever the client needs to complete payment. The appointment is confirmed later, by the payment webhook, never here.',
+      'Initiate a CARD or MOBILE_WALLET payment (both Paymob) against a hold (File 12 Parts 50.1/57) — extends the hold to that method\'s window (10 min mobile wallet / 5 min card) and returns a Paymob redirectUrl plus the appointmentId to poll. The appointment is confirmed later, by the payment webhook, never here.',
   })
   payForHold(
     @Param('holdId', ParseUUIDPipe) holdId: string,

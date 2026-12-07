@@ -19,7 +19,7 @@ export interface FindStalePendingOnlinePaymentsInput {
   limit: number;
 }
 
-/** Exposes "online CARD intents still CREATED past a threshold" to the reconciliation/cleanup jobs without leaking the repository. */
+/** Exposes "online Paymob (CARD/MOBILE_WALLET) intents still CREATED past a threshold" to the reconciliation/cleanup jobs without leaking the repository. */
 @Injectable()
 export class FindStalePendingOnlinePaymentsUseCase {
   constructor(

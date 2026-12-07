@@ -12,7 +12,7 @@ export type ReconcileOutcome = 'PAID' | 'FAILED' | 'PENDING' | 'NOT_FOUND' | 'SK
 const BATCH_SIZE = 50;
 
 /**
- * Safety net for lost/late Paymob webhooks: for online CARD intents still `CREATED` for a few minutes,
+ * Safety net for lost/late Paymob webhooks: for online CARD/MOBILE_WALLET intents still `CREATED` for a few minutes,
  * asks Paymob (`queryTransaction`) what happened and feeds a PAID/FAILED answer through
  * `ProcessPaymentWebhookUseCase.processVerifiedEvent` - the SAME path as the webhook (amount/currency
  * check, `webhook_events` idempotency keyed by Paymob transaction id, hold/late-payment handling).

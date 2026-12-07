@@ -2034,6 +2034,10 @@ done once SMS Misr returns `4901`.
 
 ## PART 55 — Mobile Wallet Moves to Fawry MWALLET (Request-to-Pay); Numeric Fawry Merchant Reference (2026-10-05)
 
+> **Mobile-wallet routing superseded by Part 57 (2026-12-07):** `MOBILE_WALLET`
+> is on Paymob again. The numeric Fawry merchant reference still applies to
+> `FAWRY`.
+
 **Decision (user, 2026-10-05).** `MOBILE_WALLET` moves from Paymob to
 FawryPay's MWALLET Request-to-Pay. `CARD` stays on Paymob (including wallet
 top-up, which is card-only). `FAWRY` (PayAtFawry) is unchanged. Paymob is now
@@ -2189,6 +2193,60 @@ clients must word the OTP screen as a phone call, not an SMS.
 
 **Not changed / not built.** Call-status polling (`GET /v1/otp/{id}`:
 `calling`, `delivered`, `no_answer`, `failed`) isn't exposed to clients.
+
+
+---
+
+## PART 57 — Mobile Wallet Back on Paymob; Paymob Return Page (2026-12-07)
+
+**Decision (user, 2026-12-07).** Online appointment payments go through
+**Paymob** for both `CARD` and `MOBILE_WALLET`, so every transaction shows up
+in the Paymob dashboard. This reverses Part 55's move of wallets to Fawry
+MWALLET. `FAWRY` stays on the direct FawryPay integration and stays disabled
+in the appointment DTO. Wallet top-up (`POST /v1/wallet/top-up`) is
+unchanged (card only) until it's confirmed whether Paymob supports topping
+up the in-app wallet through a mobile wallet.
+
+**Shape.**
+- `PaymentGatewayPort.initiateMobileWalletPayment` is restored. It requests
+  a payment key on `PAYMOB_INTEGRATION_ID_WALLET`, then calls
+  `POST /api/acceptance/payments/pay` with
+  `{ source: { identifier: <01XXXXXXXXX>, subtype: 'WALLET' } }` and returns
+  Paymob's `redirect_url`. This is the same flow that produced the
+  September test-mode wallet transactions.
+  - A `+201…` number is converted to local `01…` before it's sent.
+  - Paymob picks Vodafone/Etisalat/Orange Cash from the number, so
+    `walletProvider` stays deprecated and ignored.
+- Paymob methods (`CARD`, `MOBILE_WALLET`) send the attempt UUID as
+  `merchant_order_id`. Only `FAWRY` uses `fawry_merchant_ref_num`.
+- Billing data is required for `CARD` and optional for `MOBILE_WALLET`. When
+  it's omitted, the adapter sends Paymob placeholders.
+- These pieces now include `MOBILE_WALLET`:
+  - the webhook (`/v1/webhooks/payments/paymob`, HMAC-verified);
+  - reconciliation (`findStalePendingOnline`);
+  - the late-payment path, which credits the patient's wallet.
+- The upstream cancel on hold expiry is now `FAWRY` only.
+- `POST /v1/appointments/{holdId}/payments` additionally returns
+  `appointmentId`. This is additive: it's the intent's `payable_id`, which
+  the webhook creates the appointment under. The client polls
+  `GET /v1/appointments/{appointmentId}`, which returns 404 until the
+  payment is confirmed and then the `CONFIRMED` appointment.
+
+**Return page.** `GET /v1/payments/paymob/return` (`PaymobReturnController`)
+is the URL to set as each integration's **Transaction response callback**.
+- It serves a static Arabic HTML page with `no-store` and a locked-down CSP.
+- It never reads or echoes the query string, and never writes anything.
+- It is not a confirmation. Only the HMAC-verified webhook (or
+  reconciliation) confirms a payment.
+- The app's WebView detects this URL, closes, and polls.
+- It's written with `@Res()` so `ResponseInterceptor` doesn't wrap it in the
+  JSON envelope.
+
+**Config.**
+- New: `PAYMOB_INTEGRATION_ID_WALLET`.
+- On **both** Paymob integrations (card and wallet):
+  - Transaction processed callback = `https://<api-host>/v1/webhooks/payments/paymob`
+  - Transaction response callback = `https://<api-host>/v1/payments/paymob/return`
 
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 

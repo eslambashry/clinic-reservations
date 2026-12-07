@@ -94,10 +94,15 @@ class EnvironmentVariables {
   @IsOptional()
   PAYMOB_API_KEY?: string;
 
-  /** Card integration ID from the Paymob dashboard. Paymob handles card only (File 12 Part 55) — mobile wallets go through Fawry. */
+  /** Card integration ID from the Paymob dashboard (Developers → Payment Integrations). */
   @IsString()
   @IsOptional()
   PAYMOB_INTEGRATION_ID_CARD?: string;
+
+  /** Mobile Wallet integration ID from the same Paymob page (File 12 Part 57). */
+  @IsString()
+  @IsOptional()
+  PAYMOB_INTEGRATION_ID_WALLET?: string;
 
   /** Hosted card iframe id (Paymob dashboard) — builds the `redirectUrl` returned for `CARD` payments. */
   @IsString()
