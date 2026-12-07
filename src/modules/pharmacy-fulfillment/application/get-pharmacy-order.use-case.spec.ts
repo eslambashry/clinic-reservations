@@ -157,6 +157,14 @@ describe('GetPharmacyOrderUseCase', () => {
     await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ pharmacyName: null, routedPharmacyName: null });
   });
 
+  it('does not expose candidate names on an unassigned order', async () => {
+    const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue({ ...order, pharmacy_branch_id: null });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    await expect(useCase.execute('order-1', patientActor)).resolves.toMatchObject({ pharmacyName: null });
+  });
+
   it('returns a null quote before one has been submitted', async () => {
     const { pharmacyOrders, getUserSummary, getPrescriptionSummary, useCase } = setup();
     pharmacyOrders.findById.mockResolvedValue({ ...order, total_price: null, currency: null, quoted_at: null, staff_note: null });
