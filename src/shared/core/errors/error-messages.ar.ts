@@ -53,7 +53,6 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INVALID_CODE: 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.',
   CODE_EXPIRED: 'انتهت صلاحية رمز التحقق. اطلب رمزًا جديدًا.',
   TOO_MANY_ATTEMPTS: 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.',
-  INVALID_PHONE: 'رقم الموبايل غير صحيح. أدخل رقم موبايل مصري صحيح.',
   RATE_LIMITED: 'عدد المحاولات كبير خلال وقت قصير. انتظر قليلًا ثم أعد المحاولة.',
 
   // ── Accounts & staff provisioning ───────────────────────────────────────

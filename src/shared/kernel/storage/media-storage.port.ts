@@ -39,7 +39,7 @@ export const MEDIA_STORAGE = Symbol('MEDIA_STORAGE');
  * one seam every feature module uploads through — no module talks to the
  * ImageKit SDK directly (Step 4: one shared abstraction, not one integration
  * per module). Swapping vendors later means swapping the DI binding in
- * `media-storage.module.ts`, same shape as `OcrExtractorPort`/`OtpProviderPort`.
+ * `media-storage.module.ts`, same shape as `OcrExtractorPort`/`OtpSenderPort`.
  */
 export interface MediaStoragePort {
   upload(file: UploadedMediaFile, options: MediaStorageUploadOptions): Promise<StoredMedia>;

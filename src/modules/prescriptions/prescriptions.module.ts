@@ -32,7 +32,7 @@ import { SchedulingAppointmentsModule } from '../scheduling-appointments/schedul
  * upload, quality-check gate, pharmacist review). No OCR/image-quality
  * vendor and no object storage are wired — `QualityCheckerPort`/
  * `OcrExtractorPort` bind to stub adapters here, same pattern as
- * `identity-auth`'s `OtpProviderPort`.
+ * `identity-auth`'s `OtpSenderPort`.
  *
  * File 12 Part 39.3: exports `GetAcceptedPrescriptionForOrderUseCase` for
  * `pharmacy-fulfillment` to read an `ACCEPTED` prescription's fulfillable

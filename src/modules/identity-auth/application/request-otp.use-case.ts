@@ -1,10 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { DomainError } from '../../../shared/core/errors/domain-errors';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { generateOtpCode, hashOtpCode } from '../domain/otp-code.util';
+import { OTP_CONSTANTS } from '../domain/otp.constants';
 import { OtpRequestRepository } from '../infrastructure/otp-request.repository';
 import { PhoneRateLimiterService } from '../infrastructure/phone-rate-limiter.service';
-import { OTP_PROVIDER, OtpPurpose, OtpProviderPort } from './ports/otp-provider.port';
+import { OTP_SENDER, OtpPurpose, OtpSenderPort } from './ports/otp-sender.port';
 
 export interface RequestOtpInput {
   phone: string;
@@ -30,7 +31,7 @@ export class RequestOtpUseCase {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OtpRequestRepository) private readonly otpRequests: OtpRequestRepository,
     @Inject(PhoneRateLimiterService) private readonly rateLimiter: PhoneRateLimiterService,
-    @Inject(OTP_PROVIDER) private readonly otpProvider: OtpProviderPort,
+    @Inject(OTP_SENDER) private readonly otpSender: OtpSenderPort,
   ) {}
 
   async execute(input: RequestOtpInput): Promise<RequestOtpResult> {
@@ -43,29 +44,24 @@ export class RequestOtpUseCase {
       );
     }
 
-    // The provider is called before the row exists, so a failed call leaves
-    // no orphan request. The id is chosen here so the provider can carry it
-    // as its own reference (File 12 Part 56).
-    const requestId = randomUUID();
-    const purpose = input.purpose ?? OTP_PURPOSE;
-    const started = await this.otpProvider.start({ requestId, phone: input.phone, purpose });
+    const code = generateOtpCode();
+    const codeHash = await hashOtpCode(code);
+    const expiresAt = new Date(Date.now() + OTP_CONSTANTS.EXPIRES_IN_SECONDS * 1000);
 
     // No multi-write atomicity concern here (one row) — no transaction needed.
+    const purpose = input.purpose ?? OTP_PURPOSE;
     const otpRequest = await this.otpRequests.create(this.prisma, {
-      id: requestId,
       phone: input.phone,
-      codeHash: started.codeHash,
-      providerRequestId: started.providerRequestId,
+      codeHash,
       purpose,
-      expiresAt: started.expiresAt,
+      expiresAt,
     });
+
+    await this.otpSender.send(input.phone, code, purpose);
 
     // Security log (File 10 §2.3) — deliberately not a PHI/audit_logs row.
     this.logger.log(`OTP requested for ${input.phone} from ${input.ip ?? 'unknown-ip'}`);
 
-    return {
-      requestId: otpRequest.id,
-      expiresInSeconds: Math.max(0, Math.round((started.expiresAt.getTime() - Date.now()) / 1000)),
-    };
+    return { requestId: otpRequest.id, expiresInSeconds: OTP_CONSTANTS.EXPIRES_IN_SECONDS };
   }
 }

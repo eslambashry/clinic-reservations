@@ -2,7 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { validateOtpCode } from '../domain/otp-verification.util';
 import { OtpRequestRepository } from '../infrastructure/otp-request.repository';
-import { OTP_PROVIDER, OtpProviderPort } from './ports/otp-provider.port';
 
 export interface VerifyResetCodeInput {
   requestId: string;
@@ -31,15 +30,13 @@ export class VerifyResetCodeUseCase {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OtpRequestRepository) private readonly otpRequests: OtpRequestRepository,
-    @Inject(OTP_PROVIDER) private readonly otpProvider: OtpProviderPort,
   ) {}
 
   async execute(input: VerifyResetCodeInput): Promise<VerifyResetCodeResult> {
     const otpRequest = await this.otpRequests.findById(this.prisma, input.requestId);
-    await validateOtpCode(otpRequest, { code: input.code, purpose: PASSWORD_RESET_PURPOSE }, {
-      checkCode: (record, code) => this.otpProvider.check(record, code),
-      incrementAttempts: (id) => this.otpRequests.incrementAttempts(this.prisma, id),
-    });
+    await validateOtpCode(otpRequest, { code: input.code, purpose: PASSWORD_RESET_PURPOSE }, (id) =>
+      this.otpRequests.incrementAttempts(this.prisma, id),
+    );
     await this.otpRequests.markVerified(this.prisma, input.requestId);
 
     return { valid: true };

@@ -5,21 +5,12 @@ import { OtpRequest, Prisma } from '@prisma/client';
 export class OtpRequestRepository {
   create(
     db: Prisma.TransactionClient,
-    params: {
-      id: string;
-      phone: string;
-      codeHash: string | null;
-      providerRequestId: string | null;
-      purpose: string;
-      expiresAt: Date;
-    },
+    params: { phone: string; codeHash: string; purpose: string; expiresAt: Date },
   ): Promise<OtpRequest> {
     return db.otpRequest.create({
       data: {
-        id: params.id,
         phone: params.phone,
         code_hash: params.codeHash,
-        provider_request_id: params.providerRequestId,
         purpose: params.purpose,
         expires_at: params.expiresAt,
       },

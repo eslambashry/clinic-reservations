@@ -14,7 +14,7 @@ export interface OcrSuggestedItem {
  * own stated fallback, not an engineering shortcut. This port lets the
  * upload flow stay correct and testable now; swap the DI binding for a real
  * OCR adapter (`infrastructure/`) once a vendor is chosen, with zero
- * use-case changes — same shape as `OtpProviderPort` (identity-auth).
+ * use-case changes — same shape as `OtpSenderPort` (identity-auth).
  *
  * Whatever a real implementation returns, `drug_code` must never be
  * populated here (File 10 §7.3's hard rule) — only free-text suggestions;

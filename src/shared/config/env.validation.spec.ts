@@ -28,7 +28,7 @@ describe('validateEnv release configuration', () => {
         CORS_ALLOWED_ORIGINS: 'http://localhost:3000',
       }),
     ).toThrow(
-      /JWT_ACCESS_SECRET must contain at least 32 characters[\s\S]*REDIS_ENABLED must be true[\s\S]*CORS_ALLOWED_ORIGINS must list one or more HTTPS origins[\s\S]*OTP_PROVIDER must be authlie/,
+      /JWT_ACCESS_SECRET must contain at least 32 characters[\s\S]*REDIS_ENABLED must be true[\s\S]*CORS_ALLOWED_ORIGINS must list one or more HTTPS origins[\s\S]*SMS_PROVIDER must be smsmisr/,
     );
   });
 
@@ -38,31 +38,39 @@ describe('validateEnv release configuration', () => {
     JWT_ACCESS_SECRET: 'release-secret-with-at-least-32-characters',
     CORS_ALLOWED_ORIGINS: 'https://pharmacy.example.test,https://laboratory.example.test',
   };
-  const authlieConfig = {
-    OTP_PROVIDER: 'authlie',
-    AUTHLIE_API_KEY: 'test-authlie-key',
+  const smsMisrConfig = {
+    SMS_PROVIDER: 'smsmisr',
+    SMSMISR_ENVIRONMENT: 'live',
+    SMSMISR_USERNAME: 'user',
+    SMSMISR_PASSWORD: 'pass',
+    SMSMISR_SENDER: 'sender-token',
+    SMSMISR_OTP_TEMPLATE: 'template-token',
   };
 
-  it('treats an empty OTP_PROVIDER (as written by .env.example) as the dev logging provider', () => {
-    expect(validateEnv({ ...baseConfig, NODE_ENV: 'development', OTP_PROVIDER: '' }).OTP_PROVIDER).toBe('');
+  it('treats an empty SMS_PROVIDER (as written by .env.example) as the dev logging sender', () => {
+    expect(validateEnv({ ...baseConfig, NODE_ENV: 'development', SMS_PROVIDER: '', SMSMISR_ENVIRONMENT: '' }).SMS_PROVIDER).toBe('');
   });
 
-  it('blocks production while the dev-only logging OTP provider is selected', () => {
-    expect(() => validateEnv(releaseConfig)).toThrow('OTP_PROVIDER must be authlie');
+  it('blocks production while the dev-only logging OTP sender is selected', () => {
+    expect(() => validateEnv(releaseConfig)).toThrow('SMS_PROVIDER must be smsmisr');
   });
 
-  it('boots production once Authlie is selected with an API key', () => {
-    expect(validateEnv({ ...releaseConfig, ...authlieConfig }).OTP_PROVIDER).toBe('authlie');
+  it('blocks production on the SMS Misr test environment, which delivers nothing', () => {
+    expect(() => validateEnv({ ...releaseConfig, ...smsMisrConfig, SMSMISR_ENVIRONMENT: 'test' })).toThrow('SMSMISR_ENVIRONMENT must be live');
   });
 
-  it('fails fast in any environment when Authlie is selected without an API key', () => {
+  it('boots production once SMS Misr is selected, live, and fully configured', () => {
+    expect(validateEnv({ ...releaseConfig, ...smsMisrConfig }).SMS_PROVIDER).toBe('smsmisr');
+  });
+
+  it('fails fast in any environment when SMS Misr is selected without every credential', () => {
     expect(() =>
-      validateEnv({ ...baseConfig, NODE_ENV: 'development', OTP_PROVIDER: 'authlie' }),
-    ).toThrow('AUTHLIE_API_KEY is required when OTP_PROVIDER=authlie');
+      validateEnv({ ...baseConfig, NODE_ENV: 'development', SMS_PROVIDER: 'smsmisr', SMSMISR_USERNAME: 'user' }),
+    ).toThrow(/SMSMISR_PASSWORD is required[\s\S]*SMSMISR_SENDER is required/);
   });
 
-  it('rejects an OTP provider that no longer exists', () => {
-    expect(() => validateEnv({ ...baseConfig, NODE_ENV: 'development', OTP_PROVIDER: 'smsmisr' })).toThrow('Invalid environment configuration');
+  it('does not require an OTP template (OTPs fall back to the SMS API until one is approved)', () => {
+    expect(validateEnv({ ...releaseConfig, ...smsMisrConfig, SMSMISR_OTP_TEMPLATE: undefined }).SMS_PROVIDER).toBe('smsmisr');
   });
   it('accepts BeOn in production only with an organization API token', () => {
     expect(validateEnv({ ...releaseConfig, SMS_PROVIDER: 'beon', BEON_OTP_TOKEN: 'test-only' }).SMS_PROVIDER).toBe('beon');

@@ -1929,11 +1929,6 @@ This decision supersedes the earlier test-catalog assumptions in Parts 47,
 
 ## PART 54 — OTP SMS Provider: SMS Misr (resolves `DEC-003`, 2026-09-30)
 
-<<<<<<< HEAD
-> **Superseded by Part 56 (2026-11-08):** OTP now goes through Authlie voice
-> calls, and the SMS Misr code was removed (recoverable from commit
-> `497d82c`). Kept for history.
-=======
 **BeOn option (2026-11-30).** BeOn is an explicit alternative for OTP delivery
 only. `SMS_PROVIDER=beon` requires `BEON_OTP_TOKEN` from the BeOn organization;
 the SMS Inbox webhook URL and its credential are not used. The adapter sends
@@ -1950,7 +1945,6 @@ check branding and wording for all three purposes before rollout. Store the
 token in Secret Manager, not in Flutter, logs, or Git. An API acknowledgement
 is not a device delivery receipt. Do not automatically retry on a timeout.
 
->>>>>>> 7637126fa96caea61b67696e1b7c25dd064f10ad
 
 **Decision.** SMS Misr's OTP API sends **OTP SMS only**: login/signup OTPs
 (`POST /v1/auth/otp/request`) and password-reset OTPs
@@ -2123,6 +2117,14 @@ format too (both Fawry methods).
 ---
 
 ## PART 56 — OTP Provider: Authlie Voice Call (replaces SMS Misr, `DEC-003`, 2026-11-08)
+
+> **Reverted (2026-12-07, user decision):** OTP is back on the `staging`
+> implementation (Part 54: SMS Misr or BeOn behind `OtpSenderPort`,
+> `SMS_PROVIDER`). The Authlie code was removed. Kept: migration
+> `20261108120000_otp_provider_request_id` (nullable `code_hash` plus an unused
+> `provider_request_id`), because it may already be applied. `validateOtpCode`
+> and `VerifyOtpUseCase` treat a NULL `code_hash` as a wrong code. The rest of
+> this Part is history.
 
 **Decision (user, 2026-11-08).** Authlie delivers login/signup OTPs
 (`POST /v1/auth/otp/request`) and password-reset OTPs

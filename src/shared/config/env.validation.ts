@@ -149,11 +149,11 @@ class EnvironmentVariables {
   FIREBASE_PRIVATE_KEY?: string;
 
   /**
-   * File 12 Part 56 / `DEC-003`: which OTP provider to bind. Unset/empty
+   * File 12 Part 54 / `DEC-003`: which OTP sender to bind. Unset/empty
    * means `logging` (dev-only — prints codes to the log). Choosing
-   * `authlie` requires `AUTHLIE_API_KEY` at boot, in every environment — an
-   * explicitly chosen provider with no key would otherwise only fail on the
-   * first OTP request.
+   * `smsmisr` requires the `SMSMISR_*` username/password/sender at boot, in
+   * every environment — an explicitly chosen provider with no credentials
+   * would otherwise only fail on the first OTP request.
    */
   @IsIn(['', 'logging', 'smsmisr', 'beon'])
   @IsOptional()
@@ -197,6 +197,11 @@ class EnvironmentVariables {
   @Min(0)
   @IsOptional()
   APPOINTMENT_END_GRACE_MINUTES: number = 30;
+}
+
+function smsMisrConfigErrors(env: EnvironmentVariables): string[] {
+  const required = ['SMSMISR_USERNAME', 'SMSMISR_PASSWORD', 'SMSMISR_SENDER'] as const;
+  return required.filter((name) => !env[name]).map((name) => `${name} is required when SMS_PROVIDER=smsmisr`);
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {

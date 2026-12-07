@@ -1,8 +1,12 @@
 import { OTP_CONSTANTS } from '../domain/otp.constants';
+import { verifyOtpCode } from '../domain/otp-code.util';
 import { VerifyOtpUseCase } from './verify-otp.use-case';
 
-// The bound OtpProviderPort's `check` (File 12 Part 56).
-const checkMock = jest.fn();
+jest.mock('../domain/otp-code.util', () => ({
+  verifyOtpCode: jest.fn(),
+}));
+
+const verifyOtpCodeMock = verifyOtpCode as jest.Mock;
 
 function buildTx() {
   return {} as any;
@@ -21,7 +25,7 @@ describe('VerifyOtpUseCase', () => {
 
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(now);
-    checkMock.mockReset();
+    verifyOtpCodeMock.mockReset();
   });
 
   afterEach(() => {
@@ -37,7 +41,7 @@ describe('VerifyOtpUseCase', () => {
     const tokens = { issue: jest.fn() };
     const refreshTokens = { lockUserForAuthMutation: jest.fn() };
     const outbox = { emit: jest.fn() };
-    const useCase = new VerifyOtpUseCase(prisma as any, otpRequests as any, users as any, roleMemberships as any, tokens as any, refreshTokens as any, outbox as any, { check: checkMock } as any);
+    const useCase = new VerifyOtpUseCase(prisma as any, otpRequests as any, users as any, roleMemberships as any, tokens as any, refreshTokens as any, outbox as any);
     return { tx, prisma, otpRequests, users, roleMemberships, tokens, refreshTokens, outbox, useCase };
   }
 
@@ -46,7 +50,7 @@ describe('VerifyOtpUseCase', () => {
     otpRequests.findById.mockResolvedValue(null);
 
     await expect(useCase.execute({ requestId: 'missing', code: '123456' })).rejects.toMatchObject({ code: 'INVALID_CODE', httpStatus: 400 });
-    expect(checkMock).not.toHaveBeenCalled();
+    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
   });
 
   it('400s INVALID_CODE when the request was already consumed — same as not-found, never reveals which', async () => {
@@ -61,7 +65,7 @@ describe('VerifyOtpUseCase', () => {
     otpRequests.findById.mockResolvedValue({ ...otpRequest, expires_at: new Date(now.getTime() - 1) });
 
     await expect(useCase.execute({ requestId: 'request-1', code: '123456' })).rejects.toMatchObject({ code: 'CODE_EXPIRED', httpStatus: 410 });
-    expect(checkMock).not.toHaveBeenCalled();
+    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
   });
 
   it('423s TOO_MANY_ATTEMPTS once the stored attempts counter is already at the max, before checking the code', async () => {
@@ -69,14 +73,14 @@ describe('VerifyOtpUseCase', () => {
     otpRequests.findById.mockResolvedValue({ ...otpRequest, attempts: OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS });
 
     await expect(useCase.execute({ requestId: 'request-1', code: '123456' })).rejects.toMatchObject({ code: 'TOO_MANY_ATTEMPTS', httpStatus: 423 });
-    expect(checkMock).not.toHaveBeenCalled();
+    expect(verifyOtpCodeMock).not.toHaveBeenCalled();
   });
 
   it('on a wrong code, persists the incremented attempt count and 400s INVALID_CODE — the increment must survive even though this call throws', async () => {
     const { otpRequests, useCase } = setup();
     otpRequests.findById.mockResolvedValue(otpRequest);
     otpRequests.incrementAttempts.mockResolvedValue({ ...otpRequest, attempts: 1 });
-    checkMock.mockResolvedValue('MISMATCH');
+    verifyOtpCodeMock.mockResolvedValue(false);
 
     await expect(useCase.execute({ requestId: 'request-1', code: '000000' })).rejects.toMatchObject({ code: 'INVALID_CODE', httpStatus: 400 });
 
@@ -87,7 +91,7 @@ describe('VerifyOtpUseCase', () => {
     const { otpRequests, useCase } = setup();
     otpRequests.findById.mockResolvedValue({ ...otpRequest, attempts: OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS - 1 });
     otpRequests.incrementAttempts.mockResolvedValue({ ...otpRequest, attempts: OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS });
-    checkMock.mockResolvedValue('MISMATCH');
+    verifyOtpCodeMock.mockResolvedValue(false);
 
     await expect(useCase.execute({ requestId: 'request-1', code: '000000' })).rejects.toMatchObject({ code: 'TOO_MANY_ATTEMPTS', httpStatus: 423 });
   });
@@ -95,7 +99,7 @@ describe('VerifyOtpUseCase', () => {
   it('on a correct code for an existing user: consumes the OTP, reuses the existing PATIENT membership, issues tokens, and emits UserLoggedIn — all in one transaction', async () => {
     const { tx, otpRequests, users, roleMemberships, tokens, refreshTokens, outbox, useCase } = setup();
     otpRequests.findById.mockResolvedValue(otpRequest);
-    checkMock.mockResolvedValue('MATCH');
+    verifyOtpCodeMock.mockResolvedValue(true);
     const existingUser = { id: 'user-1', phone: otpRequest.phone };
     users.findByPhone.mockResolvedValue(existingUser);
     const membership = { id: 'membership-1', user_id: 'user-1', role_code: 'PATIENT', context_type: 'PATIENT' };
@@ -116,7 +120,7 @@ describe('VerifyOtpUseCase', () => {
   it('on a correct code for a brand-new phone number: creates the User, provisions a PATIENT membership, and emits UserRegistered', async () => {
     const { tx, otpRequests, users, roleMemberships, tokens, refreshTokens, outbox, useCase } = setup();
     otpRequests.findById.mockResolvedValue(otpRequest);
-    checkMock.mockResolvedValue('MATCH');
+    verifyOtpCodeMock.mockResolvedValue(true);
     users.findByPhone.mockResolvedValue(null);
     const newUser = { id: 'user-2', phone: otpRequest.phone };
     users.create.mockResolvedValue(newUser);

@@ -1,4 +1,5 @@
 import { DomainError } from '../../../shared/core/errors/domain-errors';
+import { verifyOtpCode } from './otp-code.util';
 import { OTP_CONSTANTS } from './otp.constants';
 
 /**
@@ -10,8 +11,8 @@ import { OTP_CONSTANTS } from './otp.constants';
  */
 export interface OtpValidationRecord {
   id: string;
+  /** Nullable only for rows left by the reverted Authlie provider (migration 20261108120000); such a row never matches. */
   code_hash: string | null;
-  provider_request_id: string | null;
   purpose: string;
   attempts: number;
   consumed_at: Date | null;
@@ -20,90 +21,55 @@ export interface OtpValidationRecord {
 
 export interface OtpValidationInput {
   code: string;
-  /** When set, a request made for another purpose is rejected like an unknown one. */
-  purpose?: string;
-}
-
-/** Mirrors `OtpCheckOutcome` (`application/ports/otp-provider.port.ts`) without importing the application layer. */
-export type OtpCodeCheckOutcome = 'MATCH' | 'MISMATCH' | 'EXPIRED' | 'LOCKED' | 'INVALID';
-
-export interface OtpValidationDeps {
-  /** Asks the bound OTP provider whether `code` is right for this request (File 12 Part 56). */
-  checkCode: (record: OtpValidationRecord, code: string) => Promise<OtpCodeCheckOutcome>;
-  incrementAttempts: (id: string) => Promise<{ attempts: number }>;
+  purpose: string;
 }
 
 /**
- * The shared "does this OTP code check out" rule set — `VerifyOtpUseCase`,
- * `VerifyResetCodeUseCase` call this instead of duplicating it.
+ * The shared "does this OTP code check out for this purpose" rule set —
+ * `ResetPasswordUseCase` and `VerifyResetCodeUseCase` both call this instead
+ * of duplicating it (`VerifyOtpUseCase` predates this helper and has its own
+ * copy for the LOGIN_OR_SIGNUP purpose; not touched here).
  *
- * Throws `DomainError`:
+ * Throws `DomainError` the same way both callers used to inline:
  * - not found / already consumed / wrong purpose → 400 `INVALID_CODE`
  *   (never reveals which — a caller can't distinguish "no such request" from
- *   "already used" from "wrong purpose"); same for a request the provider
- *   doesn't know
- * - expired (by our clock, or the provider no longer accepts it) → 410
- *   `CODE_EXPIRED`
- * - attempts already at the max, or the provider locked the request → 423
- *   `TOO_MANY_ATTEMPTS`
+ *   "already used" from "wrong purpose")
+ * - expired → 410 `CODE_EXPIRED`
+ * - attempts already at the max → 423 `TOO_MANY_ATTEMPTS`
  * - wrong code → persists an incremented attempt count via
- *   `incrementAttempts` and then 400 `INVALID_CODE`, or 423
- *   `TOO_MANY_ATTEMPTS` if that increment reaches the max — the increment
- *   must survive even though this call also throws, so it's deliberately
- *   awaited and persisted before the throw, not wrapped in whatever
- *   transaction the caller's success path uses.
- *
- * Our own expiry and attempt checks run before the provider is asked, so a
- * request that's already dead locally never reaches it.
+ *   `incrementAttempts` (passed in by the caller, since persistence is an
+ *   infrastructure concern this domain function doesn't own) and then 400
+ *   `INVALID_CODE`, or 423 `TOO_MANY_ATTEMPTS` if that increment reaches the
+ *   max — the increment must survive even though this call also throws, so
+ *   it's deliberately awaited and persisted before the throw, not wrapped in
+ *   whatever transaction the caller's success path uses.
  *
  * Resolves (no throw) once the code matches — callers decide what "valid"
- * means for them (consume + issue tokens, or mark verified for a reset).
+ * means for them (consume + change password, or just report success).
  */
 export async function validateOtpCode(
   otpRequest: OtpValidationRecord | null,
   input: OtpValidationInput,
-  deps: OtpValidationDeps,
+  incrementAttempts: (id: string) => Promise<{ attempts: number }>,
 ): Promise<void> {
-  if (!otpRequest || otpRequest.consumed_at || (input.purpose !== undefined && otpRequest.purpose !== input.purpose)) {
-    throw invalidCode();
+  if (!otpRequest || otpRequest.consumed_at || otpRequest.purpose !== input.purpose) {
+    throw new DomainError(400, 'INVALID_CODE', 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.');
   }
 
   if (otpRequest.expires_at.getTime() < Date.now()) {
-    throw codeExpired();
+    throw new DomainError(410, 'CODE_EXPIRED', 'انتهت صلاحية رمز التحقق. اطلب رمزًا جديدًا.');
   }
 
   if (otpRequest.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {
-    throw tooManyAttempts();
+    throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
   }
 
-  const outcome = await deps.checkCode(otpRequest, input.code);
-  switch (outcome) {
-    case 'MATCH':
-      return;
-    case 'EXPIRED':
-      throw codeExpired();
-    case 'LOCKED':
-      throw tooManyAttempts();
-    case 'INVALID':
-      throw invalidCode();
-    case 'MISMATCH': {
-      const updated = await deps.incrementAttempts(otpRequest.id);
-      if (updated.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {
-        throw tooManyAttempts();
-      }
-      throw invalidCode();
+  const matches = otpRequest.code_hash !== null && (await verifyOtpCode(otpRequest.code_hash, input.code));
+  if (!matches) {
+    const updated = await incrementAttempts(otpRequest.id);
+    if (updated.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {
+      throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
     }
+    throw new DomainError(400, 'INVALID_CODE', 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.');
   }
-}
-
-function invalidCode(): DomainError {
-  return new DomainError(400, 'INVALID_CODE', 'رمز التحقق غير صحيح. راجع الرمز وأعد المحاولة.');
-}
-
-function codeExpired(): DomainError {
-  return new DomainError(410, 'CODE_EXPIRED', 'انتهت صلاحية رمز التحقق. اطلب رمزًا جديدًا.');
-}
-
-function tooManyAttempts(): DomainError {
-  return new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
 }

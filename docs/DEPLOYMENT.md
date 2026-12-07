@@ -117,10 +117,9 @@ and staff flows were not exercised in this deployment check.
   `JWT_ACCESS_SECRET` of at least 32 characters. Startup validates these
   constraints and refuses to reflect arbitrary browser origins.
 - Configure ImageKit and whichever payment and push providers are in the
-  agreed launch scope. Set `OTP_PROVIDER=authlie` and `AUTHLIE_API_KEY`
-  (File 12 Part 56); production startup fails with the dev-only logging OTP
-  provider, which prints codes instead of delivering them. Do not bypass this
-  check.
+  agreed launch scope. OTP currently uses `LoggingOtpSender`, which prints
+  codes instead of delivering SMS; backend production startup now fails until
+  a real OTP provider is selected and wired. Do not bypass this check.
 - Payment and push integrations can still be unset, but related actions fail
   at runtime until their providers are configured. Only expose capabilities
   whose credentials and live provider flows have been verified.
