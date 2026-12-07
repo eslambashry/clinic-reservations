@@ -6,6 +6,8 @@ import { AppConfig } from '../../../shared/config/configuration';
 import {
   GatewayTransactionInquiry,
   InitiatedCardPayment,
+  InitiatedMobileWalletPayment,
+  InitiateMobileWalletPaymentInput,
   InitiatePaymentInput,
   ParsedWebhookEvent,
   PaymentGatewayPort,
@@ -53,10 +55,9 @@ const PAYMOB_BASE_URL = 'https://accept.paymob.com';
  * Card details never reach this backend: `initiateCardPayment` returns a
  * hosted iframe URL — the client embeds/redirects to Paymob's own page.
  *
- * **Card only** (File 12 Part 55). Fawry moved to a direct FawryPay
- * integration because Paymob's current docs no longer show it, and mobile
- * wallets moved to Fawry MWALLET (Request-to-Pay) on 2026-10-05 — both live
- * in `FawryPaymentGatewayAdapter` now, not here.
+ * **Card and mobile wallet** (File 12 Part 57, 2026-12-07, reverting Part
+ * 55's move of wallets to Fawry MWALLET). Fawry reference codes stay on the
+ * direct FawryPay integration (`FawryPaymentGatewayAdapter`).
  *
  * Every call throws `PAYMENT_GATEWAY_NOT_CONFIGURED` (not a silent no-op)
  * when the required `PAYMOB_*` env vars are unset — DEC-001 is still `Open`
@@ -81,6 +82,28 @@ export class PaymobPaymentGatewayAdapter implements PaymentGatewayPort {
       gatewayReference: input.merchantReference,
       redirectUrl: `${PAYMOB_BASE_URL}/api/acceptance/iframes/${iframeId}?payment_token=${paymentKey}`,
     };
+  }
+
+  /**
+   * File 12 Part 57: restores the pre-Part-55 Paymob wallet flow (payment key
+   * on the wallet integration, then `/api/acceptance/payments/pay` with
+   * `subtype: 'WALLET'`). Paymob picks Vodafone/Etisalat/Orange Cash from
+   * the number and returns a hosted page where the patient approves.
+   */
+  async initiateMobileWalletPayment(input: InitiateMobileWalletPaymentInput): Promise<InitiatedMobileWalletPayment> {
+    const integrationId = this.requireConfig('integrationIdWallet', 'PAYMOB_INTEGRATION_ID_WALLET');
+    const paymentKey = await this.requestPaymentKey(input, integrationId);
+
+    const pay = await this.request<{ redirect_url?: string }>('/api/acceptance/payments/pay', {
+      source: { identifier: toLocalEgyptMobile(input.walletMobileNumber), subtype: 'WALLET' },
+      payment_token: paymentKey,
+    });
+
+    if (!pay.redirect_url) {
+      throw new ExternalProviderError('Paymob', 502, new Error('Wallet pay response missing redirect_url'));
+    }
+
+    return { gatewayReference: input.merchantReference, redirectUrl: pay.redirect_url };
   }
 
   /**
@@ -308,4 +331,9 @@ function toAmountCents(amount: string): number {
 /** File 12 Part 51: clamped so a slow request (network latency between computing `expiresAt` and this call) never sends a zero/negative value Paymob would reject outright. */
 function secondsUntil(expiresAt: Date): number {
   return Math.max(60, Math.round((expiresAt.getTime() - Date.now()) / 1000));
+}
+
+/** Paymob's wallet `identifier` is the local number (`01XXXXXXXXX`); the DTO also accepts `+201XXXXXXXXX`. */
+export function toLocalEgyptMobile(phone: string): string {
+  return phone.startsWith('+20') ? `0${phone.slice(3)}` : phone;
 }

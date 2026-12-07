@@ -52,8 +52,8 @@ export interface ProcessPaymentWebhookResult {
  * back too, so a genuinely-failed delivery is correctly retryable by the
  * gateway rather than permanently swallowed.
  *
- * `provider` (the route's own `:provider` segment — `paymob` for CARD,
- * `fawry` for FAWRY and MOBILE_WALLET) selects which gateway's
+ * `provider` (the route's own `:provider` segment — `paymob` for CARD and
+ * MOBILE_WALLET (File 12 Part 57), `fawry` for FAWRY) selects which gateway's
  * `verifyWebhookSignature`/`parseWebhookEvent` runs (`resolveGateway`,
  * below), and tells `FindPaymentByGatewayReferenceUseCase` how to read the
  * reference: Paymob echoes the attempt's UUID, Fawry the numeric

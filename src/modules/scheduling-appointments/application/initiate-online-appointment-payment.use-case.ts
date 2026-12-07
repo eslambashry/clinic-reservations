@@ -28,11 +28,18 @@ export interface InitiateOnlineAppointmentPaymentInput {
   billingData?: PaymentBillingInfo;
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // paymentAmount?: string; (partial payment disabled)
-  // walletMobileNumber?: string; (MOBILE_WALLET/Fawry disabled)
+  /** `MOBILE_WALLET` only: the wallet-linked number sent to Paymob (File 12 Part 57). `walletProvider` is deprecated and ignored. */
+  walletMobileNumber?: string;
 }
 
 export interface InitiateOnlineAppointmentPaymentResult {
   paymentIntentId: string;
+  /**
+   * File 12 Part 57: the id the webhook will create the appointment under.
+   * `GET /v1/appointments/{appointmentId}` returns 404 until the payment is
+   * confirmed, then the CONFIRMED appointment — the client polls it.
+   */
+  appointmentId: string;
   method: OnlinePaymentMethod;
   redirectUrl?: string;
   referenceCode?: string;
@@ -132,10 +139,11 @@ export class InitiateOnlineAppointmentPaymentUseCase {
       // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
       // const resolved = await this.resolvePaymentAmount.execute(tx, { requestedAmount: input.paymentAmount, consultFee: billing.consultFee });
 
-      // Fawry checkout (FAWRY and MOBILE_WALLET) collects only the patient's
-      // phone. Names and email are never forwarded to Fawry, even if an older
-      // client still sends `billingData`; only CARD (Paymob) requires it.
-      const billingData = input.method === 'CARD' ? input.billingData : undefined;
+      // Paymob (CARD, MOBILE_WALLET — File 12 Part 57) takes billing data;
+      // only CARD requires it, and the Paymob adapter fills placeholders when
+      // a wallet payment omits it. Fawry checkout gets the phone only, so
+      // names and email are never forwarded there.
+      const billingData = input.method === 'FAWRY' ? undefined : input.billingData;
       if (input.method === 'CARD' && !billingData) {
         throw new DomainError(
           400,
@@ -160,7 +168,7 @@ export class InitiateOnlineAppointmentPaymentUseCase {
         method: input.method,
         idempotencyKey: `hold:${hold.id}`,
         customer,
-        // walletMobileNumber: input.method === 'MOBILE_WALLET' ? input.walletMobileNumber : undefined, (disabled)
+        walletMobileNumber: input.method === 'MOBILE_WALLET' ? input.walletMobileNumber : undefined,
         existingPaymentIntentId: hold.payment_intent_id ?? undefined,
         expiresAt,
       });
@@ -208,6 +216,7 @@ export class InitiateOnlineAppointmentPaymentUseCase {
 
       return {
         paymentIntentId: prepared.paymentIntentId,
+        appointmentId: prepared.payableId,
         method: prepared.method,
         redirectUrl: gatewayResult.redirectUrl,
         referenceCode: gatewayResult.referenceCode,

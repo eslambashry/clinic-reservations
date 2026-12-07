@@ -11,9 +11,10 @@ export const FAWRY_GATEWAY = Symbol('FAWRY_GATEWAY');
  * directly, not from any pasted sample.
  *
  * Deliberately a separate port from `PaymentGatewayPort` (Paymob) — the two
- * request/response shapes and signature schemes share nothing. Card stays
- * on Paymob; `FAWRY` (PayAtFawry) and, since File 12 Part 55,
- * `MOBILE_WALLET` (Fawry MWALLET, Request-to-Pay) both live here. Reuses
+ * request/response shapes and signature schemes share nothing. `FAWRY`
+ * (PayAtFawry) lives here. `initiateMobileWalletPayment` (Fawry MWALLET,
+ * File 12 Part 55) is kept but unused: since Part 57, `MOBILE_WALLET` goes
+ * through Paymob, like card. Reuses
  * `ParsedWebhookEvent`/`InitiatePaymentInput`/`PaymentCustomerInfo` from
  * `payment-gateway.port.ts` since those shapes genuinely are gateway-agnostic.
  *

@@ -11,7 +11,8 @@ import { OTP_CONSTANTS } from './otp.constants';
  */
 export interface OtpValidationRecord {
   id: string;
-  code_hash: string;
+  /** Nullable only for rows left by the reverted Authlie provider (migration 20261108120000); such a row never matches. */
+  code_hash: string | null;
   purpose: string;
   attempts: number;
   consumed_at: Date | null;
@@ -63,7 +64,7 @@ export async function validateOtpCode(
     throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
   }
 
-  const matches = await verifyOtpCode(otpRequest.code_hash, input.code);
+  const matches = otpRequest.code_hash !== null && (await verifyOtpCode(otpRequest.code_hash, input.code));
   if (!matches) {
     const updated = await incrementAttempts(otpRequest.id);
     if (updated.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {

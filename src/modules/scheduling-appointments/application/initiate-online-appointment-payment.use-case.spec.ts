@@ -101,6 +101,56 @@ describe('InitiateOnlineAppointmentPaymentUseCase', () => {
     });
   });
 
+  describe('MOBILE_WALLET through Paymob (File 12 Part 57)', () => {
+    function arrange() {
+      const s = setup();
+      s.holds.findById.mockResolvedValue(activeHold);
+      s.slots.findById.mockResolvedValue(slot);
+      s.affiliationBilling.execute.mockResolvedValue(billing);
+      s.initiatePayment.prepare.mockImplementation(async (_tx: any, input: any) => ({
+        paymentIntentId: 'intent-1',
+        paymentAttemptId: 'attempt-1',
+        payableId: input.payableId,
+        method: input.method,
+        gatewayInput: { merchantReference: 'attempt-1', amount: '15.00', currency: 'EGP', customer: input.customer, expiresAt: input.expiresAt },
+      }));
+      s.holds.linkOnlinePayment.mockResolvedValue(true);
+      s.initiatePayment.callGateway.mockResolvedValue({ metadata: {}, redirectUrl: 'https://accept.paymob.com/wallet/w' });
+      return s;
+    }
+
+    it('passes the wallet number through, needs no billing data, and returns the redirectUrl plus the appointmentId to poll', async () => {
+      const { initiatePayment, useCase } = arrange();
+
+      const result = await useCase.execute('hold-1', { method: 'MOBILE_WALLET', customer, walletMobileNumber: '01012345678' }, actor);
+
+      const prepareInput = initiatePayment.prepare.mock.calls[0][1];
+      expect(prepareInput).toMatchObject({ method: 'MOBILE_WALLET', walletMobileNumber: '01012345678' });
+      expect(prepareInput.customer).toEqual({ firstName: '', lastName: '', email: '', phone: customer.phone });
+      expect(result).toMatchObject({
+        method: 'MOBILE_WALLET',
+        redirectUrl: 'https://accept.paymob.com/wallet/w',
+        appointmentId: prepareInput.payableId,
+      });
+    });
+
+    it('forwards billing data to Paymob when the app sends it for a wallet payment', async () => {
+      const { initiatePayment, useCase } = arrange();
+
+      await useCase.execute('hold-1', { method: 'MOBILE_WALLET', customer, billingData, walletMobileNumber: '01012345678' }, actor);
+
+      expect(initiatePayment.prepare.mock.calls[0][1].customer).toEqual(gatewayCustomer);
+    });
+
+    it('never sends a wallet number for CARD', async () => {
+      const { initiatePayment, useCase } = arrange();
+
+      await useCase.execute('hold-1', { method: 'CARD', customer, billingData, walletMobileNumber: '01012345678' }, actor);
+
+      expect(initiatePayment.prepare.mock.calls[0][1].walletMobileNumber).toBeUndefined();
+    });
+  });
+
   it('404s when the hold does not exist or belongs to another patient', async () => {
     const { holds, useCase } = setup();
     holds.findById.mockResolvedValue(null);

@@ -1,5 +1,7 @@
 # Frontend guide: what changed in appointment payments
 
+> **Superseded for online payments (2026-12-07):** `CARD` and `MOBILE_WALLET` both go through Paymob now, `FAWRY` and `paymentAmount` are disabled, and the response carries `appointmentId`. Follow [MOBILE_PAYMOB_PAYMENTS.md](MOBILE_PAYMOB_PAYMENTS.md) for `POST /v1/appointments/{holdId}/payments`. The rest of this guide is history.
+
 Covers two backend changes: **direct Fawry payments** and **partial appointment payment** (pay from a minimum of 50 EGP up to the full fee).
 
 - Base path: `/v1`. Auth: `Authorization: Bearer <accessToken>`.
