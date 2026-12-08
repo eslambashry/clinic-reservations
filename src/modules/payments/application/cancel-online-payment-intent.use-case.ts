@@ -4,8 +4,8 @@ import { FAWRY_GATEWAY, FawryGatewayPort, extractFawryReferenceCode } from './po
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
 
-/** Methods whose unpaid order lives on Fawry and is cancelled there when the hold expires (File 12 Part 55). */
-const FAWRY_METHODS: readonly PaymentMethod[] = ['FAWRY', 'MOBILE_WALLET'];
+/** Methods whose unpaid order lives on Fawry and is cancelled there when the hold expires (File 12 Part 57: MOBILE_WALLET is on Paymob again). */
+const FAWRY_METHODS: readonly PaymentMethod[] = ['FAWRY'];
 
 export interface CancelledOnlinePaymentIntent {
   method: PaymentMethod;
@@ -22,20 +22,18 @@ export interface CancelledOnlinePaymentIntent {
  * Split into `execute` (DB-only, takes the caller's `tx`) and
  * `notifyGatewayIfNeeded` (the live network call, deliberately NOT given a
  * `tx` — same "never hold a transaction open across live third-party I/O"
- * rule `InitiateOnlinePaymentUseCase` already follows). Only the Fawry
- * methods (`FAWRY`, and `MOBILE_WALLET` since File 12 Part 55) need the
- * second step: a Fawry reference stays payable at any outlet, and an MWALLET
- * request stays approvable in the wallet app, until FawryPay expires it, so we
+ * rule `InitiateOnlinePaymentUseCase` already follows). Only `FAWRY` needs
+ * the second step: a Fawry reference stays payable at any outlet until
+ * FawryPay expires it, so we
  * proactively tell FawryPay to cancel the still-unpaid order the moment our
  * hold expires — `cancelUnpaidOrder`, never `refund` (nothing was captured
  * yet; see `FawryGatewayPort`'s doc comment for why the two aren't
  * interchangeable). Best-effort: a failed cancel call is logged, not
  * thrown — our own DB state is already correctly `CANCELLED` regardless,
  * and `paymentExpiry` (sent at charge time) is the backstop if this call
- * fails. FawryPay's docs don't say whether cancel-unpaid-order applies to
- * MWALLET orders; if it refuses one, that is logged, and `paymentExpiry`
- * plus the late-payment auto-refund still cover it. Card (Paymob) never had
- * an equivalent step.
+ * fails. Paymob methods (`CARD`, `MOBILE_WALLET` — File 12 Part 57) have no
+ * equivalent step; a late Paymob payment is credited back by the
+ * late-payment path instead.
  */
 @Injectable()
 export class CancelOnlinePaymentIntentUseCase {

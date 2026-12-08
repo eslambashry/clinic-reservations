@@ -17,14 +17,14 @@ describe('InitiateOnlinePaymentUseCase', () => {
     customer,
     expiresAt,
   };
-  const intent = { id: 'intent-1', version: 1, status: 'CREATED' };
+  const intent = { id: 'intent-1', version: 1, status: 'CREATED', payable_id: 'appointment-1' };
 
   function setup() {
     const tx = buildTx();
     const paymentIntents = { create: jest.fn(), findById: jest.fn() };
     // The DB assigns `fawry_merchant_ref_num` from a sequence on insert.
     const paymentAttempts = { create: jest.fn().mockResolvedValue({ fawry_merchant_ref_num: BigInt(4242) }), updateStatus: jest.fn() };
-    const gateway = { initiateCardPayment: jest.fn() };
+    const gateway = { initiateCardPayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
     const fawryGateway = { initiatePayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
     const useCase = new InitiateOnlinePaymentUseCase(paymentIntents as any, paymentAttempts as any, gateway as any, fawryGateway as any);
     return { tx, paymentIntents, paymentAttempts, gateway, fawryGateway, useCase };
@@ -40,11 +40,11 @@ describe('InitiateOnlinePaymentUseCase', () => {
 
     expect(paymentIntents.create).toHaveBeenCalledWith(tx, expect.objectContaining({ method: 'CARD', idempotencyKey: 'hold:hold-1' }));
     expect(paymentAttempts.create).toHaveBeenCalledWith(tx, expect.objectContaining({ paymentIntentId: 'intent-1' }));
-    expect(prepared).toMatchObject({ paymentIntentId: 'intent-1', method: 'CARD' });
+    expect(prepared).toMatchObject({ paymentIntentId: 'intent-1', payableId: 'appointment-1', method: 'CARD' });
     expect(result).toMatchObject({ redirectUrl: 'https://accept.paymob.com/iframe/x' });
   });
 
-  it('sends Paymob the attempt UUID, but Fawry the numeric fawry_merchant_ref_num — never the UUID (File 12 Part 55)', async () => {
+  it('sends Paymob (CARD, MOBILE_WALLET) the attempt UUID, but Fawry the numeric fawry_merchant_ref_num (File 12 Parts 55/57)', async () => {
     const { tx, paymentIntents, useCase } = setup();
     paymentIntents.create.mockResolvedValue(intent);
 
@@ -54,7 +54,7 @@ describe('InitiateOnlinePaymentUseCase', () => {
 
     expect(card.gatewayInput.merchantReference).toBe(card.paymentAttemptId);
     expect(fawry.gatewayInput.merchantReference).toBe('4242');
-    expect(wallet.gatewayInput.merchantReference).toBe('4242');
+    expect(wallet.gatewayInput.merchantReference).toBe(wallet.paymentAttemptId);
   });
 
   it('returns a Fawry reference code (no redirectUrl) for method=FAWRY, via the Fawry gateway (never Paymob)', async () => {
@@ -82,29 +82,33 @@ describe('InitiateOnlinePaymentUseCase', () => {
   });
 
   it('rejects mobile wallet without walletMobileNumber, before calling any gateway', async () => {
-    const { tx, paymentIntents, fawryGateway, useCase } = setup();
+    const { tx, paymentIntents, gateway, fawryGateway, useCase } = setup();
     paymentIntents.create.mockResolvedValue(intent);
 
     const prepared = await useCase.prepare(tx, { ...baseInput, method: 'MOBILE_WALLET' });
 
     await expect(useCase.callGateway(prepared)).rejects.toMatchObject({ code: 'WALLET_INFO_REQUIRED' });
+    expect(gateway.initiateMobileWalletPayment).not.toHaveBeenCalled();
     expect(fawryGateway.initiateMobileWalletPayment).not.toHaveBeenCalled();
   });
 
-  it('routes MOBILE_WALLET to Fawry MWALLET (never Paymob) and returns Fawry\'s reference, with no redirectUrl', async () => {
+  it('routes MOBILE_WALLET to Paymob (never Fawry) with the attempt UUID and returns Paymob\'s redirectUrl (File 12 Part 57)', async () => {
     const { tx, gateway, fawryGateway, paymentIntents, useCase } = setup();
     paymentIntents.create.mockResolvedValue(intent);
-    fawryGateway.initiateMobileWalletPayment.mockResolvedValue({ gatewayReference: '4242', referenceCode: '7700123' });
+    gateway.initiateMobileWalletPayment.mockResolvedValue({ gatewayReference: 'attempt-w', redirectUrl: 'https://accept.paymob.com/wallet/w' });
 
     const prepared = await useCase.prepare(tx, { ...baseInput, method: 'MOBILE_WALLET', walletMobileNumber: '01012345678' });
     const result = await useCase.callGateway(prepared);
 
-    expect(fawryGateway.initiateMobileWalletPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ merchantReference: '4242', debitMobileWalletNo: '01012345678', expiresAt }),
+    expect(gateway.initiateMobileWalletPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ merchantReference: prepared.paymentAttemptId, walletMobileNumber: '01012345678', expiresAt }),
     );
-    expect(fawryGateway.initiateMobileWalletPayment.mock.calls[0][0]).not.toHaveProperty('walletProvider');
+    expect(fawryGateway.initiateMobileWalletPayment).not.toHaveBeenCalled();
     expect(gateway.initiateCardPayment).not.toHaveBeenCalled();
-    expect(result).toEqual({ metadata: { gatewayReference: '4242', referenceCode: '7700123' }, referenceCode: '7700123' });
+    expect(result).toEqual({
+      metadata: { gatewayReference: 'attempt-w', redirectUrl: 'https://accept.paymob.com/wallet/w' },
+      redirectUrl: 'https://accept.paymob.com/wallet/w',
+    });
   });
 
   it('marks the attempt FAILED (not the intent) when the gateway call throws — the intent stays retryable', async () => {

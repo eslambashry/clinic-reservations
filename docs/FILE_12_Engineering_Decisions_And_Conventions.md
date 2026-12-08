@@ -2028,6 +2028,10 @@ done once SMS Misr returns `4901`.
 
 ## PART 55 — Mobile Wallet Moves to Fawry MWALLET (Request-to-Pay); Numeric Fawry Merchant Reference (2026-10-05)
 
+> **Mobile-wallet routing superseded by Part 57 (2026-12-07):** `MOBILE_WALLET`
+> is on Paymob again. The numeric Fawry merchant reference still applies to
+> `FAWRY`.
+
 **Decision (user, 2026-10-05).** `MOBILE_WALLET` moves from Paymob to
 FawryPay's MWALLET Request-to-Pay. `CARD` stays on Paymob (including wallet
 top-up, which is card-only). `FAWRY` (PayAtFawry) is unchanged. Paymob is now
@@ -2109,6 +2113,143 @@ format too (both Fawry methods).
 - Whether `cancel-unpaid-order` applies to MWALLET orders.
 - The server-notification URL is set to `/v1/webhooks/payments/fawry`.
 - Staging test wallet numbers.
+
+---
+
+## PART 56 — OTP Provider: Authlie Voice Call (replaces SMS Misr, `DEC-003`, 2026-11-08)
+
+> **Reverted (2026-12-07, user decision):** OTP is back on the `staging`
+> implementation (Part 54: SMS Misr or BeOn behind `OtpSenderPort`,
+> `SMS_PROVIDER`). The Authlie code was removed. Kept: migration
+> `20261108120000_otp_provider_request_id` (nullable `code_hash` plus an unused
+> `provider_request_id`), because it may already be applied. `validateOtpCode`
+> and `VerifyOtpUseCase` treat a NULL `code_hash` as a wrong code. The rest of
+> this Part is history.
+
+**Decision (user, 2026-11-08).** Authlie delivers login/signup OTPs
+(`POST /v1/auth/otp/request`) and password-reset OTPs
+(`POST /v1/auth/password/forgot`) by **voice call**. It replaces SMS Misr
+(Part 54), whose code was removed. Scope is unchanged: OTP only.
+Notification SMS stays on the logging sender (Part 54's notification rule
+still holds).
+
+**Authlie owns the code.** Authlie generates the code, reads it out in the
+call, and verifies it. It never returns the code to us. Part 54's "we still
+own the codes" therefore no longer holds for Authlie requests:
+- `otp_requests.provider_request_id` stores Authlie's request id, and
+  `code_hash` is `NULL` (migration `20261108120000_otp_provider_request_id`).
+- The dev `logging` provider still generates and argon2-hashes the code
+  locally and stores `code_hash`, with `provider_request_id` `NULL`.
+- We still own the request row: our `requestId` contract, our expiry check,
+  our 5-attempt counter, purpose checks, the per-phone Redis limit (3 per
+  10 min), and the `PASSWORD_RESET` verify-then-reset flow are unchanged.
+  Authlie's own limits (5 attempts, 5-minute TTL) sit behind ours.
+
+**Shape.**
+- `OtpProviderPort` (`identity-auth/application/ports/otp-provider.port.ts`)
+  replaces `OtpSenderPort`, with `start()` and `check()`. `check()` returns
+  `MATCH`, `MISMATCH`, `EXPIRED`, `LOCKED`, or `INVALID`.
+- `validateOtpCode` (`domain/otp-verification.util.ts`) maps those outcomes
+  to the existing errors. `VerifyOtpUseCase` now uses it too, with no
+  purpose check (same behaviour as its old inline copy).
+- `RequestOtpUseCase` picks the row id first, calls the provider with it as
+  Authlie's `client_reference`, and only then inserts the row, so a failed
+  call leaves no orphan row.
+- `AuthlieOtpProvider` sends `POST {base}/v1/otp/request` with
+  `{phone_number, code_length: 6, locale: 'ar', client_reference}` and
+  `POST {base}/v1/otp/verify` with `{id, code}`, using a Bearer key, plain
+  `fetch`, and a 10 s timeout. It never logs the code or key.
+
+**Response mapping.**
+
+| Authlie | Ours |
+|---|---|
+| request 200/201 | row stored (200 = same number within 10 s, same call reused) |
+| request 422 | 400 `INVALID_PHONE` |
+| request/verify 429 | 429 `RATE_LIMITED` |
+| verify 200 `verified: true` | `MATCH` |
+| verify 200 `verified: false` | `MISMATCH` (counts an attempt), or `LOCKED` when `attempts_remaining` is 0 |
+| verify 404 | 400 `INVALID_CODE` |
+| verify 409 (`already_finalized`, includes a call cancelled by a newer request) / 410 | 410 `CODE_EXPIRED` |
+| verify 423 | 423 `TOO_MANY_ATTEMPTS` |
+| 401, 5xx, network/timeout | 502 `GATEWAY_UNAVAILABLE` |
+
+**Known trade-off.** An Authlie `MATCH` is final on Authlie's side. If our
+success transaction then fails (login, or marking a reset request
+verified), a retry gets `CODE_EXPIRED` and the user requests a new call.
+
+**Config.**
+- `OTP_PROVIDER` (`''`/`logging`/`authlie`), `AUTHLIE_API_KEY`, and
+  `AUTHLIE_BASE_URL` (default `https://app.authlie.com`).
+  `SMS_PROVIDER`/`SMSMISR_*` are gone.
+- `authlie` without a key fails at boot in every environment.
+- Production refuses to boot unless `OTP_PROVIDER=authlie`.
+
+**API contract.** No endpoint request or response shape changed. The
+clients must word the OTP screen as a phone call, not an SMS.
+
+**Operational prerequisites (outside code).**
+- Keep the Authlie balance topped up. Every accepted request places a paid
+  call, and the per-phone Redis limit is still the only pumping defence.
+- Keys are `authlie_live_…`; no sandbox is documented.
+
+**Not changed / not built.** Call-status polling (`GET /v1/otp/{id}`:
+`calling`, `delivered`, `no_answer`, `failed`) isn't exposed to clients.
+
+
+---
+
+## PART 57 — Mobile Wallet Back on Paymob; Paymob Return Page (2026-12-07)
+
+**Decision (user, 2026-12-07).** Online appointment payments go through
+**Paymob** for both `CARD` and `MOBILE_WALLET`, so every transaction shows up
+in the Paymob dashboard. This reverses Part 55's move of wallets to Fawry
+MWALLET. `FAWRY` stays on the direct FawryPay integration and stays disabled
+in the appointment DTO. Wallet top-up (`POST /v1/wallet/top-up`) is
+unchanged (card only) until it's confirmed whether Paymob supports topping
+up the in-app wallet through a mobile wallet.
+
+**Shape.**
+- `PaymentGatewayPort.initiateMobileWalletPayment` is restored. It requests
+  a payment key on `PAYMOB_INTEGRATION_ID_WALLET`, then calls
+  `POST /api/acceptance/payments/pay` with
+  `{ source: { identifier: <01XXXXXXXXX>, subtype: 'WALLET' } }` and returns
+  Paymob's `redirect_url`. This is the same flow that produced the
+  September test-mode wallet transactions.
+  - A `+201…` number is converted to local `01…` before it's sent.
+  - Paymob picks Vodafone/Etisalat/Orange Cash from the number, so
+    `walletProvider` stays deprecated and ignored.
+- Paymob methods (`CARD`, `MOBILE_WALLET`) send the attempt UUID as
+  `merchant_order_id`. Only `FAWRY` uses `fawry_merchant_ref_num`.
+- Billing data is required for `CARD` and optional for `MOBILE_WALLET`. When
+  it's omitted, the adapter sends Paymob placeholders.
+- These pieces now include `MOBILE_WALLET`:
+  - the webhook (`/v1/webhooks/payments/paymob`, HMAC-verified);
+  - reconciliation (`findStalePendingOnline`);
+  - the late-payment path, which credits the patient's wallet.
+- The upstream cancel on hold expiry is now `FAWRY` only.
+- `POST /v1/appointments/{holdId}/payments` additionally returns
+  `appointmentId`. This is additive: it's the intent's `payable_id`, which
+  the webhook creates the appointment under. The client polls
+  `GET /v1/appointments/{appointmentId}`, which returns 404 until the
+  payment is confirmed and then the `CONFIRMED` appointment.
+
+**Return page.** `GET /v1/payments/paymob/return` (`PaymobReturnController`)
+is the URL to set as each integration's **Transaction response callback**.
+- It serves a static Arabic HTML page with `no-store` and a locked-down CSP.
+- It never reads or echoes the query string, and never writes anything.
+- It is not a confirmation. Only the HMAC-verified webhook (or
+  reconciliation) confirms a payment.
+- The app's WebView detects this URL, closes, and polls.
+- It's written with `@Res()` so `ResponseInterceptor` doesn't wrap it in the
+  JSON envelope.
+
+**Config.**
+- New: `PAYMOB_INTEGRATION_ID_WALLET`.
+- On **both** Paymob integrations (card and wallet):
+  - Transaction processed callback = `https://<api-host>/v1/webhooks/payments/paymob`
+  - Transaction response callback = `https://<api-host>/v1/payments/paymob/return`
+
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 
 This dated addendum supersedes historical open decisions or global-queue assumptions on these two boundaries. Canonical current evidence is `clinic-reservations/docs/V1_LAUNCH_READINESS.md`; earlier phase readiness scores and cloud counts remain dated history.

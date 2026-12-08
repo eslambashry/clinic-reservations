@@ -13,8 +13,8 @@ describe('InitiateOnlineAppointmentPaymentDto', () => {
     await expect(errorsFor({ method: 'CARD', customer: { phone: '+201012345678' }, billingData })).resolves.toHaveLength(0);
   });
 
-  it.each(['FAWRY', 'MOBILE_WALLET'])('rejects %s (disabled: card is the only online method)', async (method) => {
-    const errors = await errorsFor({ method, customer: { phone: '+201012345678' }, billingData });
+  it('rejects FAWRY (disabled: card and mobile wallet are the online methods)', async () => {
+    const errors = await errorsFor({ method: 'FAWRY', customer: { phone: '+201012345678' }, billingData });
     expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'method' })]));
   });
 
@@ -28,8 +28,37 @@ describe('InitiateOnlineAppointmentPaymentDto', () => {
     expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'customer' })]));
   });
 
-  it.each(['paymentAmount', 'walletMobileNumber', 'walletProvider'])('rejects the removed field %s', async (field) => {
-    const errors = await errorsFor({ method: 'CARD', customer: { phone: '+201012345678' }, billingData, [field]: '50.00' });
-    expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: field })]));
+  it('rejects the removed field paymentAmount', async () => {
+    const errors = await errorsFor({ method: 'CARD', customer: { phone: '+201012345678' }, billingData, paymentAmount: '50.00' });
+    expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'paymentAmount' })]));
+  });
+
+  describe('MOBILE_WALLET (Paymob, File 12 Part 57)', () => {
+    it.each(['01012345678', '+201012345678'])('accepts wallet number %s without billing data', async (walletMobileNumber) => {
+      await expect(
+        errorsFor({ method: 'MOBILE_WALLET', customer: { phone: '+201012345678' }, walletMobileNumber }),
+      ).resolves.toHaveLength(0);
+    });
+
+    it('requires walletMobileNumber', async () => {
+      const errors = await errorsFor({ method: 'MOBILE_WALLET', customer: { phone: '+201012345678' } });
+      expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'walletMobileNumber' })]));
+    });
+
+    it.each(['12345', '0201012345678', '+441012345678'])('rejects a non-Egyptian-mobile wallet number %s', async (walletMobileNumber) => {
+      const errors = await errorsFor({ method: 'MOBILE_WALLET', customer: { phone: '+201012345678' }, walletMobileNumber });
+      expect(errors).toEqual(expect.arrayContaining([expect.objectContaining({ property: 'walletMobileNumber' })]));
+    });
+
+    it('still accepts the deprecated walletProvider so older app versions validate', async () => {
+      await expect(
+        errorsFor({
+          method: 'MOBILE_WALLET',
+          customer: { phone: '+201012345678' },
+          walletMobileNumber: '01012345678',
+          walletProvider: 'VODAFONE_CASH',
+        }),
+      ).resolves.toHaveLength(0);
+    });
   });
 });

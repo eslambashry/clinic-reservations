@@ -65,7 +65,8 @@ export class VerifyOtpUseCase {
       throw new DomainError(423, 'TOO_MANY_ATTEMPTS', 'تجاوزت عدد المحاولات المسموح بها. اطلب رمزًا جديدًا.');
     }
 
-    const matches = await verifyOtpCode(otpRequest.code_hash, input.code);
+    // A NULL hash only exists on rows from the reverted Authlie provider; it never matches.
+    const matches = otpRequest.code_hash !== null && (await verifyOtpCode(otpRequest.code_hash, input.code));
     if (!matches) {
       const updated = await this.otpRequests.incrementAttempts(this.prisma, otpRequest.id);
       if (updated.attempts >= OTP_CONSTANTS.MAX_VERIFY_ATTEMPTS) {

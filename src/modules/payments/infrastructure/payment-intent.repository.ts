@@ -88,7 +88,7 @@ export class PaymentIntentRepository {
   }
 
   /**
-   * Reconciliation/cleanup finder: online `CARD` intents still `CREATED`, older than `olderThan`
+   * Reconciliation/cleanup finder: online Paymob (`CARD`, `MOBILE_WALLET` — File 12 Part 57) intents still `CREATED`, older than `olderThan`
    * (and newer than `newerThan` when given), with their latest attempt. `requireInitiatedAttempt`
    * limits it to intents that still have an unresolved (INITIATED) attempt.
    */
@@ -99,7 +99,7 @@ export class PaymentIntentRepository {
     return db.paymentIntent.findMany({
       where: {
         status: 'CREATED',
-        method: 'CARD',
+        method: { in: ['CARD', 'MOBILE_WALLET'] },
         payable_type: { in: params.payableTypes },
         created_at: { lt: params.olderThan, ...(params.newerThan ? { gte: params.newerThan } : {}) },
         ...(params.requireInitiatedAttempt ? { payment_attempts: { some: { status: 'INITIATED' } } } : {}),
