@@ -77,6 +77,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   RESOURCE_NOT_FOUND: 'العنصر المطلوب غير موجود.',
   UNIQUE_CONSTRAINT_VIOLATION: 'هذا الإجراء يتعارض مع سجل موجود بالفعل.',
   OPTIMISTIC_LOCK_CONFLICT: 'تم تعديل هذا السجل من جهة أخرى. حدِّث الصفحة ثم أعد المحاولة.',
+  MEDICAL_HISTORY_CHANGED: 'تم تحديث السجل. حدّث الصفحة قبل إعادة المحاولة.',
   IDEMPOTENCY_KEY_REUSE: 'هناك طلب مطابق قيد التنفيذ بالفعل. انتظر حتى ينتهي قبل إعادة المحاولة.',
   IDEMPOTENCY_KEY_REQUIRED: 'أرسل مفتاح عدم التكرار قبل تنفيذ هذا الإجراء.',
   GATEWAY_UNAVAILABLE: 'الخدمة غير متاحة مؤقتًا. أعد المحاولة بعد قليل.',
@@ -240,6 +241,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
  * English class name into a patient-facing message.
  */
 export const AR_RESOURCE_NAMES: Readonly<Record<string, string>> = {
+  MedicalHistory: 'سجل التاريخ المرضي',
   Appointment: 'الموعد',
   Review: 'التقييم',
   AppointmentHold: 'الحجز المؤقت',

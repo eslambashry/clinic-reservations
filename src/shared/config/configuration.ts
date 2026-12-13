@@ -2,6 +2,7 @@ import { AUTH_CONSTANTS } from './constants';
 
 export interface AppConfig {
   nodeEnv: string;
+  medicalHistory: { enabled: boolean; encryptionKey: string | null };
   port: number;
   database: {
     url: string;
@@ -83,6 +84,10 @@ export interface AppConfig {
 }
 
 export default (): AppConfig => ({
+  medicalHistory: {
+    enabled: process.env.DOCTOR_MEDICAL_HISTORY_ENABLED === 'true',
+    encryptionKey: process.env.MEDICAL_HISTORY_ENCRYPTION_KEY_B64 || null,
+  },
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: parseInt(process.env.PORT ?? '3000', 10),
   database: {

@@ -9,6 +9,7 @@ import { ProviderDirectoryModule } from './modules/provider-directory/provider-d
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { DoctorRequestsModule } from './modules/doctor-requests/doctor-requests.module';
 import { SchedulingAppointmentsModule } from './modules/scheduling-appointments/scheduling-appointments.module';
+import { EncounterEmrModule } from './modules/encounter-emr/encounter-emr.module';
 import { AppConfigModule } from './shared/config/config.module';
 import { CoreModule } from './shared/core/core.module';
 import { PolicyConfigModule } from './shared/kernel/policy-config/policy-config.module';
@@ -39,6 +40,7 @@ import { WebhookEventModule } from './shared/core/webhooks/webhook-event.module'
     IdentityAuthModule,
     ProviderDirectoryModule,
     SchedulingAppointmentsModule,
+    EncounterEmrModule,
     PrescriptionsModule,
     PharmacyFulfillmentModule,
     LaboratoryModule,
