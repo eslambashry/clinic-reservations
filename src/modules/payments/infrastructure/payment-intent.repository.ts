@@ -14,6 +14,33 @@ export interface NewPaymentIntent {
   fullAmount?: string;
 }
 
+const DOCTOR_NAME = { doctor: { select: { user: { select: { first_name: true, last_name: true } } } } } satisfies Prisma.DoctorClinicAffiliationSelect;
+const BOOKED_SLOT = { select: { start_at: true, affiliation: { select: DOCTOR_NAME } } } satisfies Prisma.AppointmentSlotDefaultArgs;
+
+/**
+ * Everything "my payments" shows. Reads the appointment, hold and doctor name
+ * for display only, the same exception `ListWalletTransactionsUseCase` makes.
+ */
+const PATIENT_PAYMENT_SELECT = {
+  id: true,
+  amount: true,
+  currency: true,
+  method: true,
+  created_at: true,
+  refunds: {
+    select: { amount: true, reason: true, status: true, attempts: true, created_at: true, completed_at: true },
+    where: { status: { not: 'FAILED' } },
+    orderBy: { created_at: 'desc' },
+    take: 1,
+  },
+  // A reschedule moves the intent to the new appointment, so the newest one is current.
+  appointments: { select: { id: true, slot: BOOKED_SLOT }, orderBy: { created_at: 'desc' }, take: 1 },
+  appointment_hold: { select: { slot: BOOKED_SLOT } },
+  wallet_transactions: { select: { id: true }, where: { type: 'REFUND' }, take: 1 },
+} satisfies Prisma.PaymentIntentSelect;
+
+export type PatientPaymentRow = Prisma.PaymentIntentGetPayload<{ select: typeof PATIENT_PAYMENT_SELECT }>;
+
 @Injectable()
 export class PaymentIntentRepository {
   create(db: Prisma.TransactionClient, input: NewPaymentIntent): Promise<PaymentIntent> {
@@ -29,6 +56,30 @@ export class PaymentIntentRepository {
         full_amount: input.fullAmount,
         status: 'CREATED',
       },
+    });
+  }
+
+  /** One patient's service fees that were really collected in the app, newest first. */
+  listPaidByPayer(
+    db: Prisma.TransactionClient,
+    params: { payerUserId: string; cursor?: { createdAt: string; id: string }; limit: number },
+  ): Promise<PatientPaymentRow[]> {
+    return db.paymentIntent.findMany({
+      where: {
+        payer_user_id: params.payerUserId,
+        payable_type: 'APPOINTMENT',
+        method: { not: 'PAY_AT_CLINIC' },
+        status: { in: ['CAPTURED', 'SETTLED', 'REFUNDED', 'PARTIALLY_REFUNDED'] },
+        ...(params.cursor && {
+          OR: [
+            { created_at: { lt: new Date(params.cursor.createdAt) } },
+            { created_at: new Date(params.cursor.createdAt), id: { lt: params.cursor.id } },
+          ],
+        }),
+      },
+      select: PATIENT_PAYMENT_SELECT,
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: params.limit,
     });
   }
 
@@ -69,6 +120,28 @@ export class PaymentIntentRepository {
     const result = await db.paymentIntent.updateMany({
       where: { id, version: currentVersion, status: 'CREATED' },
       data: { status: 'CANCELLED', version: { increment: 1 } },
+    });
+    return result.count === 1;
+  }
+
+  /**
+   * Version-guarded `(CREATED|CANCELLED)→CAPTURED` for money that arrived
+   * after the hold was gone. `CANCELLED` is the usual case: the hold-expiry
+   * sweep cancels the intent within a minute of the hold expiring.
+   */
+  async markCapturedLate(db: Prisma.TransactionClient, id: string, currentVersion: number): Promise<boolean> {
+    const result = await db.paymentIntent.updateMany({
+      where: { id, version: currentVersion, status: { in: ['CREATED', 'CANCELLED'] } },
+      data: { status: 'CAPTURED', version: { increment: 1 } },
+    });
+    return result.count === 1;
+  }
+
+  /** Bumps the version of a `CAPTURED` intent so only one refund request wins; `false` means a concurrent writer moved it. */
+  async lockForRefund(db: Prisma.TransactionClient, id: string, currentVersion: number): Promise<boolean> {
+    const result = await db.paymentIntent.updateMany({
+      where: { id, version: currentVersion, status: 'CAPTURED' },
+      data: { version: { increment: 1 } },
     });
     return result.count === 1;
   }

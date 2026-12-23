@@ -202,9 +202,9 @@ async function main() {
   });
   if (!existingServiceFee) {
     await prisma.policyConfig.create({
-      data: { region_code: DEFAULT_REGION, policy_type: 'SERVICE_FEE', value: { amount: '12.00' } },
+      data: { region_code: DEFAULT_REGION, policy_type: 'SERVICE_FEE', value: { amount: '15.00' } },
     });
-    console.log('Seeded policy config: SERVICE_FEE = 12.00');
+    console.log('Seeded policy config: SERVICE_FEE = 15.00');
   }
 
   // Seed baseline + demo-data specialties (File 10 §3.3: specialties are

@@ -6,6 +6,7 @@ import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 // import { PolicyConfigReader } from '../../../shared/kernel/policy-config/policy-config.reader';
 // import { REGION_CONSTANTS } from '../../../shared/config/constants';
 // import { computeCommissionSplit } from '../domain/payment-money.rules';
+import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { PaymentSplitRepository } from '../infrastructure/payment-split.repository';
@@ -13,6 +14,8 @@ import { PaymentIntentRepository } from '../infrastructure/payment-intent.reposi
 
 export interface CaptureOnlinePaymentInput {
   paymentIntentId: string;
+  /** The attempt that collected the money and the gateway's transaction id for it — what a later refund targets. */
+  paidAttempt?: { id: string; gatewayTransactionId: string };
   /** No longer used (no commission/provider ledger). */
   providerType?: ProviderType;
   providerId?: string;
@@ -45,6 +48,7 @@ export type CaptureOnlinePaymentResult = Record<string, never>;
 export class CaptureOnlinePaymentUseCase {
   constructor(
     @Inject(PaymentIntentRepository) private readonly paymentIntents: PaymentIntentRepository,
+    @Inject(PaymentAttemptRepository) private readonly paymentAttempts: PaymentAttemptRepository,
     // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
     // @Inject(PaymentSplitRepository) private readonly paymentSplits: PaymentSplitRepository,
     // @Inject(ProviderLedgerRepository) private readonly ledger: ProviderLedgerRepository,
@@ -73,6 +77,9 @@ export class CaptureOnlinePaymentUseCase {
     const captured = await this.paymentIntents.markCaptured(tx, intent.id, intent.version);
     if (!captured) {
       throw new DomainError(500, 'PAYMENT_CAPTURE_FAILED', 'تعذّر تحصيل الدفعة. أعد المحاولة.', { paymentIntentId: intent.id });
+    }
+    if (input.paidAttempt) {
+      await this.paymentAttempts.markSucceeded(tx, input.paidAttempt.id, input.paidAttempt.gatewayTransactionId);
     }
 
     // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا

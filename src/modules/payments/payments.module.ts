@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FinanceController } from './api/finance.controller';
+import { MyPaymentsController } from './api/my-payments.controller';
 import { PaymobReturnController } from './api/paymob-return.controller';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { ProviderPayoutsController } from './api/provider-payouts.controller';
@@ -16,17 +17,21 @@ import { GetWalletUseCase } from './application/get-wallet.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from './application/handle-late-payment-after-expiry.use-case';
 import { InitiateOnlinePaymentUseCase } from './application/initiate-online-payment.use-case';
 import { InitiateWalletTopUpUseCase } from './application/initiate-wallet-top-up.use-case';
+import { ListFailingRefundsUseCase } from './application/list-failing-refunds.use-case';
+import { ListMyPaymentsUseCase } from './application/list-my-payments.use-case';
 import { ListProviderLedgerEntriesUseCase } from './application/list-provider-ledger-entries.use-case';
 import { ListWalletTransactionsUseCase } from './application/list-wallet-transactions.use-case';
 import { MarkOnlinePaymentFailedUseCase } from './application/mark-online-payment-failed.use-case';
 import { FAWRY_GATEWAY } from './application/ports/fawry-gateway.port';
 import { PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
 import { ProcessCancellationRefundUseCase } from './application/process-cancellation-refund.use-case';
+import { ProcessPendingRefundsUseCase } from './application/process-pending-refunds.use-case';
 import { ProcessWalletTopUpUseCase } from './application/process-wallet-top-up.use-case';
 import { FindStalePendingOnlinePaymentsUseCase } from './application/find-stale-pending-online-payments.use-case';
 import { ExpireStaleWalletTopUpUseCase } from './application/expire-stale-wallet-top-up.use-case';
 import { AdminWithdrawalsUseCase } from './application/admin-withdrawals.use-case';
 import { ManageMyWithdrawalsUseCase } from './application/manage-my-withdrawals.use-case';
+import { RequestServiceFeeRefundUseCase } from './application/request-service-fee-refund.use-case';
 import { RequestWithdrawalUseCase } from './application/request-withdrawal.use-case';
 import { ReturnWithdrawalToWalletUseCase } from './application/return-withdrawal-to-wallet.use-case';
 import { WithdrawalRequestRepository } from './infrastructure/withdrawal-request.repository';
@@ -37,10 +42,12 @@ import { PaymentIntentRepository } from './infrastructure/payment-intent.reposit
 import { PaymentSplitRepository } from './infrastructure/payment-split.repository';
 import { PaymobPaymentGatewayAdapter } from './infrastructure/paymob-payment-gateway.adapter';
 import { ProviderLedgerRepository } from './infrastructure/provider-ledger.repository';
+import { RefundProcessingJob } from './infrastructure/refund-processing.job';
 import { RefundRepository } from './infrastructure/refund.repository';
 import { WalletRepository } from './infrastructure/wallet.repository';
 import { WalletTransactionRepository } from './infrastructure/wallet-transaction.repository';
 import { AuditModule } from '../audit/audit.module';
+import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
 
 /**
  * File 11 Part 03/13: owns `payment_intents`, `payment_attempts`,
@@ -77,10 +84,10 @@ import { AuditModule } from '../audit/audit.module';
  * Exported the same way `PAYMENT_GATEWAY` already was, for the same callers.
  */
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, IdentityAuthModule],
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // controllers: [WalletController, FinanceController, ProviderPayoutsController],
-  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController],
+  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController, MyPaymentsController],
   providers: [
     PaymentIntentRepository,
     PaymentAttemptRepository,
@@ -115,6 +122,11 @@ import { AuditModule } from '../audit/audit.module';
     ManageMyWithdrawalsUseCase,
     AdminWithdrawalsUseCase,
     ReturnWithdrawalToWalletUseCase,
+    ListMyPaymentsUseCase,
+    ListFailingRefundsUseCase,
+    RequestServiceFeeRefundUseCase,
+    ProcessPendingRefundsUseCase,
+    RefundProcessingJob,
   ],
   exports: [
     PAYMENT_GATEWAY,
@@ -131,6 +143,7 @@ import { AuditModule } from '../audit/audit.module';
     CancelOnlinePaymentIntentUseCase,
     FindStalePendingOnlinePaymentsUseCase,
     ExpireStaleWalletTopUpUseCase,
+    RequestServiceFeeRefundUseCase,
   ],
 })
 export class PaymentsModule {}

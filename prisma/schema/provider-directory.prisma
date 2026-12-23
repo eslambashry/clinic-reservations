@@ -63,6 +63,7 @@ model Doctor {
   specialty           Specialty                 @relation(fields: [specialty_code], references: [code])
   user                User                      @relation(fields: [user_id], references: [id], onDelete: Cascade)
   encounters          Encounter[]
+  patient_medical_notes DoctorPatientMedicalHistory[]
 
   @@map("doctors")
 }

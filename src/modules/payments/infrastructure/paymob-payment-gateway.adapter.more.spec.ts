@@ -100,22 +100,6 @@ describe('PaymobPaymentGatewayAdapter (additional)', () => {
     });
   });
 
-  describe('refund', () => {
-    it('authenticates then posts the refund in cents and returns the refund id', async () => {
-      const calls = mockFetch({ body: { token: 'tok' } }, { body: { id: 321 } });
-      await expect(build().refund('txn-1', '12.34')).resolves.toEqual({ gatewayRefundReference: '321' });
-      expect(calls[0].url).toContain('/api/auth/tokens');
-      expect(calls[0].body).toEqual({ api_key: 'k' });
-      expect(calls[1].url).toContain('/api/acceptance/void_refund/refund');
-      expect(calls[1].body).toEqual({ transaction_id: 'txn-1', amount_cents: 1234, auth_token: 'tok' });
-    });
-
-    it('returns an undefined reference when Paymob returns no id', async () => {
-      mockFetch({ body: { token: 'tok' } }, { body: {} });
-      await expect(build().refund('t', '1')).resolves.toEqual({ gatewayRefundReference: undefined });
-    });
-  });
-
   describe('request failures and config', () => {
     it('wraps a non-ok response (with body text) as a 502 ExternalProviderError', async () => {
       mockFetch({ ok: false, status: 500, text: 'bad' });

@@ -64,7 +64,7 @@ export class DeleteAccountUseCase {
         // Allowed once the balance is zero. A PENDING withdrawal has already been debited, but its money is still owed to the patient.
         const wallet = await tx.wallet.findUnique({ where: { user_id: userId }, select: { balance: true } });
         if (wallet && wallet.balance.gt(0)) {
-          throw new ConflictError('ACCOUNT_HAS_WALLET_BALANCE', 'لديك رصيد في المحفظة. اسحب رصيدك أولًا ثم احذف الحساب.');
+          throw new ConflictError('ACCOUNT_HAS_WALLET_BALANCE', 'لديك مبلغ مستحق في التطبيق. اطلب تحويله أولًا ثم احذف الحساب.');
         }
         const pendingWithdrawals = await tx.withdrawalRequest.count({ where: { patient_user_id: userId, status: 'PENDING' } });
         if (pendingWithdrawals > 0) {

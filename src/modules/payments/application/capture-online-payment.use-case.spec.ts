@@ -12,8 +12,9 @@ describe('CaptureOnlinePaymentUseCase', () => {
     const tx = buildTx();
     const paymentIntents = { findById: jest.fn(), markCaptured: jest.fn() };
     const outbox = { emit: jest.fn() };
-    const useCase = new CaptureOnlinePaymentUseCase(paymentIntents as any, outbox as any);
-    return { tx, paymentIntents, outbox, useCase };
+    const paymentAttempts = { markSucceeded: jest.fn() };
+    const useCase = new CaptureOnlinePaymentUseCase(paymentIntents as any, paymentAttempts as any, outbox as any);
+    return { tx, paymentIntents, paymentAttempts, outbox, useCase };
   }
 
   it('404s when the intent does not exist', async () => {
@@ -30,6 +31,16 @@ describe('CaptureOnlinePaymentUseCase', () => {
 
     await expect(useCase.execute(tx, input)).resolves.toEqual({});
     expect(paymentIntents.markCaptured).toHaveBeenCalledWith(tx, 'intent-1', 1);
+  });
+
+  it('records which attempt collected the money, so a refund can target it', async () => {
+    const { tx, paymentIntents, paymentAttempts, useCase } = setup();
+    paymentIntents.findById.mockResolvedValue(intent);
+    paymentIntents.markCaptured.mockResolvedValue(true);
+
+    await useCase.execute(tx, { ...input, paidAttempt: { id: 'attempt-1', gatewayTransactionId: '999' } });
+
+    expect(paymentAttempts.markSucceeded).toHaveBeenCalledWith(tx, 'attempt-1', '999');
   });
 
   it('emits PaymentCaptured including the payment method', async () => {

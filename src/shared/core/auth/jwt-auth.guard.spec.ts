@@ -9,7 +9,8 @@ describe('JwtAuthGuard', () => {
   class Cls {}
   const jwt = { verifyAsync: jest.fn() };
   const reflector = { getAllAndOverride: jest.fn() };
-  const guard = new JwtAuthGuard(jwt as any, reflector as any);
+  const prisma = { user: { findUnique: jest.fn() } };
+  const guard = new JwtAuthGuard(jwt as any, reflector as any, prisma as any);
 
   function ctx(request: any): ExecutionContext {
     return {
@@ -21,12 +22,16 @@ describe('JwtAuthGuard', () => {
   function flags(flagMap: Record<string, boolean>) {
     reflector.getAllAndOverride.mockImplementation((key: string) => flagMap[key]);
   }
-  beforeEach(() => jest.resetAllMocks());
+  beforeEach(() => {
+    jest.resetAllMocks();
+    prisma.user.findUnique.mockResolvedValue({ deleted_at: null });
+  });
 
   it('lets @Public routes through without verifying', async () => {
     flags({ [IS_PUBLIC_KEY]: true });
     expect(await guard.canActivate(ctx({ headers: {} }))).toBe(true);
     expect(jwt.verifyAsync).not.toHaveBeenCalled();
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
     expect(reflector.getAllAndOverride).toHaveBeenCalledWith(IS_PUBLIC_KEY, [handler, Cls]);
   });
 
@@ -50,6 +55,35 @@ describe('JwtAuthGuard', () => {
     expect(await guard.canActivate(ctx(req))).toBe(true);
     expect(jwt.verifyAsync).toHaveBeenCalledWith('tok');
     expect(req.user).toEqual({ sub: 'u1' });
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'u1' }, select: { deleted_at: true } });
+  });
+
+  it.each([null, { deleted_at: new Date(0) }])('refuses a signed token without an undeleted account (%p)', async (row) => {
+    flags({});
+    jwt.verifyAsync.mockResolvedValue({ sub: 'u1' });
+    prisma.user.findUnique.mockResolvedValue(row);
+    const req: any = { headers: { authorization: 'Bearer tok' } };
+    await expect(guard.canActivate(ctx(req))).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(req.user).toBeUndefined();
+  });
+
+  it('treats a deleted account as anonymous on optional auth routes', async () => {
+    flags({ [IS_OPTIONAL_AUTH_KEY]: true });
+    jwt.verifyAsync.mockResolvedValue({ sub: 'u1' });
+    prisma.user.findUnique.mockResolvedValue({ deleted_at: new Date(0) });
+    const req: any = { headers: { authorization: 'Bearer tok' } };
+    await expect(guard.canActivate(ctx(req))).resolves.toBe(true);
+    expect(req.user).toBeUndefined();
+  });
+
+  it('does not misclassify a database outage as invalid credentials', async () => {
+    flags({});
+    jwt.verifyAsync.mockResolvedValue({ sub: 'u1' });
+    const failure = new Error('database unavailable');
+    prisma.user.findUnique.mockRejectedValue(failure);
+    const req: any = { headers: { authorization: 'Bearer tok' } };
+    await expect(guard.canActivate(ctx(req))).rejects.toBe(failure);
+    expect(req.user).toBeUndefined();
   });
 
   it('maps TokenExpiredError to TOKEN_EXPIRED', async () => {

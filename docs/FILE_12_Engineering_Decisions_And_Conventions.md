@@ -2271,3 +2271,32 @@ Product decision (user, 2026-11-16): patients rate doctors after a visit; rating
 - **Aggregates:** `doctors.rating_avg`/`rating_count` are recomputed from PUBLISHED reviews in the same transaction as the review write or visibility change, under a `FOR UPDATE` lock on the doctor row, through provider-directory's exported `RecomputeDoctorRatingUseCase` (reviews never writes `doctors` directly). The write does not bump `doctors.version`, so it never conflicts with an Admin edit.
 - **Migration** `20261116120000_doctor_reviews` assumes `reviews` is empty (no writer existed); it fails loudly otherwise. It also adds `CHECK (rating BETWEEN 1 AND 5)`.
 - **Endpoints:** `POST /v1/reviews`, `GET /v1/reviews/by-appointment/{id}`, `GET /v1/doctors/{id}/reviews` (public), `GET /v1/doctors/me/reviews`, Admin `GET /v1/reviews` and `PATCH /v1/reviews/{id}/visibility`. Notification: outbox `DoctorReviewed` → INFORMATIONAL push to the doctor.
+
+## Part 59 — 2026-12-23 addendum — Service-fee refunds to the original method; patient wallet retired
+
+Product decision (user, 2026-12-23): the app has no patient wallet. The patient's page shows only service-fee payments and refunds. This replaces the "never refunded" rule of 2026-11-22 and Part 57's "late payment credits the wallet".
+
+**Refund rule.**
+
+| Case | Refund |
+|---|---|
+| Paid, but the hold had expired so no appointment exists | Whole service fee |
+| The doctor side cancels a confirmed appointment | Whole service fee |
+| The patient cancels | None |
+
+The canceller's authorization scope decides, not the `reason` sent in the request.
+
+**Destination.** The card or e-wallet that paid, through the gateway's refund API. No new code credits `wallets`. Appointments already paid with `INTERNAL_WALLET` are the exception: they return to that balance, which is where the money came from.
+
+**Mechanics.**
+- The refund request is written in the same transaction as the cancellation or the webhook. The gateway call happens later in the worker, so a slow or failing gateway never blocks either one.
+- `refunds` has `attempts`, `next_attempt_at`, `last_error`, `gateway_refund_reference` and `completed_at`. `payment_attempts.gateway_transaction_id` stores the paid transaction. Migration `20261223120000_service_fee_gateway_refunds` is additive.
+- At most one refund per intent: the intent row is locked, and an open refund is reused.
+- Refunds written as `PROCESSING` before this change have `attempts = 0` and are left alone. They are not sent to the gateway.
+- A late success on an intent the sweep had already `CANCELLED` is now refunded. It was silently ignored before.
+
+**Wallet.** Endpoints and tables stay so that installed builds keep working and owed money can be paid out. A withdrawal of the whole balance is accepted below the minimum, because patients can no longer top up and account deletion requires a zero balance.
+
+**Admin visibility (2026-12-23, later the same day).** A new withdrawal request notifies every admin (`NewWithdrawalRequestForAdmin`, no payout account in the event). `GET /v1/finance/refunds` (ADMIN) lists the refunds a gateway keeps refusing. No refund is ever `FAILED`, because retries do not stop, so the list selects `attempts > 0` on open rows; `PROCESSING` rows with `attempts = 0` stay out. There is no retry or mark-as-refunded action: Ops refunds on the Paymob dashboard and the next run completes the row. The Fawry adapter does not check for an earlier refund; that must be added before `FAWRY` is enabled.
+
+**Before go-live.** Run one card refund and one mobile-wallet refund in Paymob test mode and check the response fields the adapter reads. Neither was possible from the development machine.

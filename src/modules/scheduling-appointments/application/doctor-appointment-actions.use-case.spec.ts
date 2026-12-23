@@ -30,8 +30,7 @@ describe('Doctor-initiated appointment actions', () => {
       const prisma = { $transaction: jest.fn((fn: any) => fn(tx)) };
       const appointments = { findById: jest.fn().mockResolvedValue(appointment), cancel: jest.fn().mockResolvedValue(true) };
       const slots = { releaseBooked: jest.fn() };
-      const policyConfig = { getValue: jest.fn().mockResolvedValue({ feePercent: 10 }) };
-      const refund = { execute: jest.fn().mockResolvedValue({ refundAmount: '250.00', feeApplied: '0.00' }) };
+      const refund = { execute: jest.fn().mockResolvedValue({ refundAmount: '12.00' }) };
       const audit = { record: jest.fn() };
       const outbox = { emit: jest.fn() };
       const appointmentScope = { execute: jest.fn().mockResolvedValue(scope) };
@@ -49,14 +48,14 @@ describe('Doctor-initiated appointment actions', () => {
         prisma as any,
         appointments as any,
         slots as any,
-        policyConfig as any,
+        refund as any,
         audit as any,
         outbox as any,
         appointmentScope as any,
         affiliationBilling as any,
         assistantUserIds as any,
       );
-      return { tx, appointments, slots, policyConfig, refund, audit, outbox, affiliationBilling, assistantUserIds, useCase };
+      return { tx, appointments, slots, refund, audit, outbox, affiliationBilling, assistantUserIds, useCase };
     }
 
     it("404s an appointment outside the doctor's own affiliations", async () => {
@@ -76,25 +75,21 @@ describe('Doctor-initiated appointment actions', () => {
     });
 
     it('releases the slot, refunds in full with no fee, audits and emits — all in one transaction', async () => {
-      const { tx, appointments, slots, policyConfig, refund, audit, outbox, affiliationBilling, assistantUserIds, useCase } = setup();
+      const { tx, appointments, slots, refund, audit, outbox, affiliationBilling, assistantUserIds, useCase } = setup();
 
       const result = await useCase.execute('appointment-1', { reason: 'PROVIDER_REQUEST', note: 'Doctor unavailable' }, doctorActor);
 
       // No start-time cutoff for the doctor (PM-APPT-01 is patient-only).
       expect(appointments.cancel).toHaveBeenCalledWith(tx, 'appointment-1', 1, 'doctor-user-1', 'PROVIDER_REQUEST: Doctor unavailable', undefined);
       expect(slots.releaseBooked).toHaveBeenCalledWith(tx, 'old-slot');
-      // Provider-initiated cancellation waives the fee entirely, so the
-      // CANCELLATION_TIER policy is never even read (File 11 line 475).
-      expect(policyConfig.getValue).not.toHaveBeenCalled();
-      // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
-      // expect(refund.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', feePercent: 0 });
+      expect(refund.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', reason: 'DOCTOR_CANCELLED' });
       expect(audit.record).toHaveBeenCalledWith(tx, expect.objectContaining({ action: 'scheduling_appointments.appointment.cancel', reasonCode: 'PROVIDER_REQUEST' }));
       expect(outbox.emit).toHaveBeenCalledWith(
         tx,
         'AppointmentCancelled',
         expect.objectContaining({ patientId: 'patient-1', cancelledBy: 'DOCTOR', reason: 'PROVIDER_REQUEST' }),
       );
-      expect(result).toEqual({ status: 'CANCELLED', refundAmount: 0, feeApplied: 0 });
+      expect(result).toEqual({ status: 'CANCELLED', refundAmount: 12, feeApplied: 0 });
       // The doctor is the one who cancelled — no self-notification, and no
       // need to even look up their user id.
       expect(affiliationBilling.execute).not.toHaveBeenCalled();
