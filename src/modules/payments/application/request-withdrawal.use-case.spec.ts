@@ -25,10 +25,21 @@ describe('RequestWithdrawalUseCase minimum', () => {
       })),
     };
     const serviceFee = { get: jest.fn().mockResolvedValue({ amount: '25.00', currency: 'EGP' }) };
-    const useCase = new RequestWithdrawalUseCase(prisma as any, wallets as any, transactions as any, withdrawals as any, serviceFee as any, {} as any);
+    const listAdmins = { execute: jest.fn().mockResolvedValue(['admin-1', 'admin-2']) };
+    const outbox = { emit: jest.fn() };
+    const useCase = new RequestWithdrawalUseCase(
+      prisma as any,
+      wallets as any,
+      transactions as any,
+      withdrawals as any,
+      serviceFee as any,
+      {} as any,
+      listAdmins as any,
+      outbox as any,
+    );
     const request = (amount: string) =>
       useCase.execute({ userId: 'patient-1', amount, accountHolderName: 'Test Patient', payoutMethod: 'WALLET_NUMBER', payoutAccount: '01000000000' });
-    return { tx, wallets, withdrawals, request };
+    return { tx, wallets, withdrawals, outbox, request };
   }
 
   it('pays out a whole balance that is smaller than the minimum', async () => {
@@ -42,5 +53,25 @@ describe('RequestWithdrawalUseCase minimum', () => {
     await expect(request('9.00')).rejects.toMatchObject({ code: 'WITHDRAWAL_BELOW_MINIMUM' });
     expect(withdrawals.create).not.toHaveBeenCalled();
     expect(wallets.debit).not.toHaveBeenCalled();
+  });
+
+  it('notifies every admin in the same transaction, without the payout account or holder name', async () => {
+    const { tx, withdrawals, outbox, request } = setup('100.00');
+    await request('40');
+    const withdrawalId = withdrawals.create.mock.calls[0][1].id;
+    expect(outbox.emit.mock.calls).toEqual(
+      ['admin-1', 'admin-2'].map((adminUserId) => [
+        tx,
+        'NewWithdrawalRequestForAdmin',
+        { adminUserId, withdrawalId, amount: '40.00', currency: 'EGP' },
+      ]),
+    );
+  });
+
+  it('notifies no one when the balance cannot cover the request', async () => {
+    const { wallets, outbox, request } = setup('100.00');
+    wallets.debit.mockResolvedValue(false);
+    await expect(request('140')).rejects.toMatchObject({ code: 'INSUFFICIENT_WALLET_BALANCE' });
+    expect(outbox.emit).not.toHaveBeenCalled();
   });
 });

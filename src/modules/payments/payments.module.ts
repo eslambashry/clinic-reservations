@@ -17,6 +17,7 @@ import { GetWalletUseCase } from './application/get-wallet.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from './application/handle-late-payment-after-expiry.use-case';
 import { InitiateOnlinePaymentUseCase } from './application/initiate-online-payment.use-case';
 import { InitiateWalletTopUpUseCase } from './application/initiate-wallet-top-up.use-case';
+import { ListFailingRefundsUseCase } from './application/list-failing-refunds.use-case';
 import { ListMyPaymentsUseCase } from './application/list-my-payments.use-case';
 import { ListProviderLedgerEntriesUseCase } from './application/list-provider-ledger-entries.use-case';
 import { ListWalletTransactionsUseCase } from './application/list-wallet-transactions.use-case';
@@ -46,6 +47,7 @@ import { RefundRepository } from './infrastructure/refund.repository';
 import { WalletRepository } from './infrastructure/wallet.repository';
 import { WalletTransactionRepository } from './infrastructure/wallet-transaction.repository';
 import { AuditModule } from '../audit/audit.module';
+import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
 
 /**
  * File 11 Part 03/13: owns `payment_intents`, `payment_attempts`,
@@ -82,7 +84,7 @@ import { AuditModule } from '../audit/audit.module';
  * Exported the same way `PAYMENT_GATEWAY` already was, for the same callers.
  */
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, IdentityAuthModule],
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // controllers: [WalletController, FinanceController, ProviderPayoutsController],
   controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController, MyPaymentsController],
@@ -121,6 +123,7 @@ import { AuditModule } from '../audit/audit.module';
     AdminWithdrawalsUseCase,
     ReturnWithdrawalToWalletUseCase,
     ListMyPaymentsUseCase,
+    ListFailingRefundsUseCase,
     RequestServiceFeeRefundUseCase,
     ProcessPendingRefundsUseCase,
     RefundProcessingJob,

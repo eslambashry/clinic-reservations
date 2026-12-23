@@ -11,6 +11,8 @@
 - **Late payment on a cancelled intent:** the expiry sweep cancels the intent before a late webhook arrives. That webhook used to be ignored, so the money was kept. It now records the payment and requests the refund.
 - **What the patient sees:** `GET /v1/payments/mine` lists paid service fees and their refund state.
 - **The patient wallet is retired in the app.** Nothing new is credited to it. `/v1/wallet`, `/transactions`, `/top-up` and `INTERNAL_WALLET` still answer, only for installed builds up to 33. Leftover balances are paid out through `/v1/wallet/withdrawals`, which accepts the whole balance even below the minimum.
+- **What the admin sees:** `GET /v1/finance/refunds` lists refunds the gateway has refused at least once, with the gateway transaction id. Read-only: the worker keeps retrying, and completes the row by itself after a manual refund on the Paymob dashboard (the Fawry adapter has no such check; `FAWRY` is disabled). `needsManualRefund` is true from attempt 5.
+- **Withdrawal alert:** `POST /v1/wallet/withdrawals` emits `NewWithdrawalRequestForAdmin` for every admin. It never carries the payout account or holder name.
 - **Not covered:** a late payment whose webhook is lost completely (reconciliation reads `CREATED` intents only), and late payments ignored before this change. Both need a manual refund on the Paymob dashboard.
 
 **MVP** — owns `PaymentIntent`, `PaymentAttempt`, `PaymentSplit`, `Refund`, `ProviderLedgerEntry`, `Wallet`, `WalletTransaction` (see `prisma/schema/payments.prisma`), per File 11 Part 03.
