@@ -2297,4 +2297,6 @@ The canceller's authorization scope decides, not the `reason` sent in the reques
 
 **Wallet.** Endpoints and tables stay so that installed builds keep working and owed money can be paid out. A withdrawal of the whole balance is accepted below the minimum, because patients can no longer top up and account deletion requires a zero balance.
 
+**Admin visibility (2026-12-23, later the same day).** A new withdrawal request notifies every admin (`NewWithdrawalRequestForAdmin`, no payout account in the event). `GET /v1/finance/refunds` (ADMIN) lists the refunds a gateway keeps refusing. No refund is ever `FAILED`, because retries do not stop, so the list selects `attempts > 0` on open rows; `PROCESSING` rows with `attempts = 0` stay out. There is no retry or mark-as-refunded action: Ops refunds on the Paymob dashboard and the next run completes the row. The Fawry adapter does not check for an earlier refund; that must be added before `FAWRY` is enabled.
+
 **Before go-live.** Run one card refund and one mobile-wallet refund in Paymob test mode and check the response fields the adapter reads. Neither was possible from the development machine.

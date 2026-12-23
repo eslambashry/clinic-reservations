@@ -400,6 +400,16 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
       };
     },
   },
+  NewWithdrawalRequestForAdmin: {
+    tier: 'TRANSACTIONAL',
+    channels: ['PUSH'],
+    extractUserId: (p) => p.adminUserId,
+    render: (p) => ({
+      title: 'طلب سحب جديد',
+      body: `طلب مريض تحويل ${money(p.amount, p.currency)}. راجع الطلب وحوّل المبلغ من لوحة التحكم.`,
+      data: { withdrawalId: p.withdrawalId },
+    }),
+  },
   DoctorRequestStatusChanged: {
     tier: 'TRANSACTIONAL',
     channels: ['PUSH'],

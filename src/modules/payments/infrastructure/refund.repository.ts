@@ -8,6 +8,47 @@ export interface NewRefund {
   status: RefundStatus;
 }
 
+/** What an admin needs to follow up a refund and find the payment on the gateway's dashboard. */
+const FAILING_REFUND_SELECT = {
+  id: true,
+  amount: true,
+  reason: true,
+  attempts: true,
+  last_error: true,
+  next_attempt_at: true,
+  created_at: true,
+  payment_intent: {
+    select: {
+      id: true,
+      currency: true,
+      method: true,
+      payer: { select: { id: true, first_name: true, last_name: true, phone: true } },
+      payment_attempts: {
+        select: { id: true, gateway_reference: true, gateway_transaction_id: true, metadata: true },
+        orderBy: { created_at: 'desc' },
+      },
+    },
+  },
+} satisfies Prisma.RefundSelect;
+
+export type FailingRefundRow = Prisma.RefundGetPayload<{ select: typeof FAILING_REFUND_SELECT }>;
+
+/**
+ * Refunds the gateway has not accepted after at least one try. Retries never
+ * stop, so nothing writes `FAILED`: a failing refund waits as `REQUESTED` with
+ * `attempts > 0`. A first try still in progress is not a failure, so a
+ * `PROCESSING` row counts only with an earlier error or once it is stale.
+ */
+function failingWhere(staleBefore: Date): Prisma.RefundWhereInput {
+  return {
+    attempts: { gt: 0 },
+    OR: [
+      { status: RefundStatus.REQUESTED },
+      { status: RefundStatus.PROCESSING, OR: [{ last_error: { not: null } }, { updated_at: { lt: staleBefore } }] },
+    ],
+  };
+}
+
 @Injectable()
 export class RefundRepository {
   create(db: Prisma.TransactionClient, input: NewRefund): Promise<Refund> {
@@ -42,6 +83,20 @@ export class RefundRepository {
       orderBy: { created_at: 'asc' },
       take: params.limit,
     });
+  }
+
+  /** Most attempts first, then the longest waiting. */
+  listFailing(db: Prisma.TransactionClient, params: { staleBefore: Date; limit: number }): Promise<FailingRefundRow[]> {
+    return db.refund.findMany({
+      where: failingWhere(params.staleBefore),
+      select: FAILING_REFUND_SELECT,
+      orderBy: [{ attempts: 'desc' }, { created_at: 'asc' }, { id: 'asc' }],
+      take: params.limit,
+    });
+  }
+
+  countFailing(db: Prisma.TransactionClient, staleBefore: Date): Promise<number> {
+    return db.refund.count({ where: failingWhere(staleBefore) });
   }
 
   /** Version-guarded: `false` means another worker took this refund. */

@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, WithdrawalPayoutMethod } from '@prisma/client';
 import { BusinessRuleError } from '../../../shared/core/errors/domain-errors';
+import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { MEDIA_STORAGE, MediaStoragePort } from '../../../shared/kernel/storage/media-storage.port';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { ServiceFeeReader } from '../../../shared/kernel/policy-config/service-fee.reader';
+import { ListActiveAdminUserIdsUseCase } from '../../identity-auth/application/list-active-admin-user-ids.use-case';
 import { computeMinWithdrawal, normalizePayoutAccount } from '../domain/withdrawal.rules';
 import { WalletRepository } from '../infrastructure/wallet.repository';
 import { WalletTransactionRepository } from '../infrastructure/wallet-transaction.repository';
@@ -27,6 +29,8 @@ export interface RequestWithdrawalInput {
  * unique index is the real guard). The balance is debited immediately, in the
  * same transaction that creates the request, with the same conditional
  * `UPDATE ... WHERE balance >= amount` every wallet debit uses.
+ * Each admin is notified (one outbox event per admin); the event carries no
+ * payout account or holder name.
  */
 @Injectable()
 export class RequestWithdrawalUseCase {
@@ -37,6 +41,8 @@ export class RequestWithdrawalUseCase {
     @Inject(WithdrawalRequestRepository) private readonly withdrawals: WithdrawalRequestRepository,
     @Inject(ServiceFeeReader) private readonly serviceFee: ServiceFeeReader,
     @Inject(MEDIA_STORAGE) private readonly mediaStorage: MediaStoragePort,
+    @Inject(ListActiveAdminUserIdsUseCase) private readonly listAdmins: ListActiveAdminUserIdsUseCase,
+    @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
 
   async execute(input: RequestWithdrawalInput): Promise<WithdrawalView> {
@@ -50,6 +56,8 @@ export class RequestWithdrawalUseCase {
     if (!(Number(input.amount) > 0)) {
       throw new BusinessRuleError('WITHDRAWAL_AMOUNT_INVALID', 'مبلغ السحب غير صالح.');
     }
+
+    const adminUserIds = await this.listAdmins.execute();
 
     const row = await this.prisma.$transaction(async (tx) => {
       const fee = await this.serviceFee.get(tx);
@@ -93,6 +101,15 @@ export class RequestWithdrawalUseCase {
         resultingBalance: after!.balance.toFixed(2),
         withdrawalRequestId: request.id,
       });
+
+      for (const adminUserId of adminUserIds) {
+        await this.outbox.emit(tx, 'NewWithdrawalRequestForAdmin', {
+          adminUserId,
+          withdrawalId: request.id,
+          amount,
+          currency: fee.currency,
+        });
+      }
 
       return request;
     });

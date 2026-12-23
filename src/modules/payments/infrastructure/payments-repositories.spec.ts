@@ -153,6 +153,19 @@ describe('RefundRepository', () => {
     expect(db.refund.findMany.mock.calls[0][0].where.OR[1]).toEqual({ status: 'PROCESSING', attempts: { gt: 0 }, updated_at: { lt: now } });
   });
 
+  it('listFailing and countFailing skip untried refunds and a first try still running', async () => {
+    const db: any = { refund: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) } };
+    const staleBefore = new Date('2026-12-23T10:00:00Z');
+    const where = {
+      attempts: { gt: 0 },
+      OR: [{ status: 'REQUESTED' }, { status: 'PROCESSING', OR: [{ last_error: { not: null } }, { updated_at: { lt: staleBefore } }] }],
+    };
+    await repo.listFailing(db, { staleBefore, limit: 5 });
+    expect(db.refund.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, take: 5 }));
+    await repo.countFailing(db, staleBefore);
+    expect(db.refund.count).toHaveBeenCalledWith({ where });
+  });
+
   it('sumCompleted without range, null sum -> zero', async () => {
     const db: any = { refund: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }) } };
     const total = await repo.sumCompleted(db, {});
