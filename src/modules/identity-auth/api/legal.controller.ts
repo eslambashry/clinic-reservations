@@ -1,20 +1,12 @@
-import { Controller, Get, Header } from '@nestjs/common';
+import { Controller, Get, Header, Redirect } from '@nestjs/common';
+import { ApiTemporaryRedirectResponse } from '@nestjs/swagger';
 import { Public } from '../../../shared/core/auth/public.decorator';
 import { LEGAL_VERSION } from '../domain/legal.constants';
 
 const page = (title: string, body: string): string =>
   `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui,Tahoma,sans-serif;max-width:760px;margin:0 auto;padding:24px;line-height:1.9;color:#1f2937}h1{font-size:1.6rem}h2{font-size:1.15rem;margin-top:1.6rem}small{color:#6b7280}</style></head><body><h1>${title}</h1><small>الإصدار ${LEGAL_VERSION}</small>${body}</body></html>`;
 
-const PRIVACY = page(
-  'سياسة الخصوصية',
-  `<h2>1. البيانات التي نجمعها</h2><p>رقم الهاتف، الاسم، البريد الإلكتروني (اختياري)، بيانات المواعيد والوصفات والتحاليل التي تنشئها داخل التطبيق، ورمز الإشعارات الخاص بجهازك. للأطباء: بيانات الترخيص والتخصص.</p>
-<h2>2. كيف نستخدمها</h2><p>لإدارة حسابك وحجز المواعيد والوصفات وطلبات التحاليل، وإرسال التنبيهات والرسائل النصية الخاصة بالتحقق، وحماية الحساب من الاحتيال.</p>
-<h2>3. المشاركة</h2><p>تُشارَك بياناتك الطبية فقط مع مقدّم الخدمة الذي تتعامل معه (طبيب/عيادة/صيدلية/معمل). لا نبيع بياناتك. نستعين بمزودي خدمات (رسائل نصية، إشعارات، استضافة، دفع) وفق الحاجة التشغيلية.</p>
-<h2>4. الاحتفاظ بالبيانات</h2><p>نحتفظ بالسجلات الطبية والمالية المدة التي تتطلبها القوانين المنظمة. عند حذف حسابك نزيل بياناتك الشخصية (الاسم والهاتف والبريد) ونفصلها عن السجلات المحتفَظ بها.</p>
-<h2>5. حقوقك</h2><p>يمكنك تعديل بياناتك أو حذف حسابك في أي وقت من: الملف الشخصي ← حذف الحساب، أو من صفحة حذف الحساب على هذا الموقع.</p>
-<h2>6. الأمان</h2><p>نستخدم اتصالات مشفرة وضوابط وصول صارمة لحماية بياناتك.</p>
-<h2>7. التواصل</h2><p>لأي استفسار: support@optima-clinic.com</p>`,
-);
+const PUBLIC_SITE_AR = 'https://www.mirvantech.com/ar';
 
 const TERMS = page(
   'الشروط والأحكام',
@@ -28,23 +20,14 @@ const TERMS = page(
 <h2>8. التعديل</h2><p>قد نحدّث هذه الشروط، وسنطلب موافقتك مجددًا عند أي تغيير جوهري.</p>`,
 );
 
-const DELETE_ACCOUNT = page(
-  'حذف الحساب',
-  `<h2>من داخل التطبيق</h2><p>افتح التطبيق ← الملف الشخصي ← حذف الحساب ← أكّد.</p>
-<h2>ماذا يحدث عند الحذف</h2><p>تُزال بياناتك الشخصية (الاسم، الهاتف، البريد، الصورة) ويُغلق الحساب نهائيًا ولا يمكن استرجاعه. تُحفَظ السجلات الطبية والمالية المرتبطة بالمواعيد السابقة بصورة مجهولة الهوية للمدة التي تفرضها القوانين.</p>
-<h2>شروط الحذف</h2><p>يجب ألا يكون لديك مواعيد قائمة أو مبلغ مستحق في التطبيق.</p>
-<h2>لا تستطيع الدخول للتطبيق؟</h2><p>راسلنا على support@optima-clinic.com من البريد أو برقم الهاتف المسجل وسنحذف حسابك خلال 30 يومًا.</p>`,
-);
-
-/** Public, unauthenticated pages — the URLs required by Google Play / App Store listings. */
+/** Legacy public paths remain compatible while the website owns the active policy and request flow. */
 @Controller('legal')
 export class LegalController {
   @Public()
   @Get('privacy')
-  @Header('Content-Type', 'text/html; charset=utf-8')
-  privacy(): string {
-    return PRIVACY;
-  }
+  @Redirect(`${PUBLIC_SITE_AR}/privacy`, 307)
+  @ApiTemporaryRedirectResponse({ description: 'Canonical privacy policy on the public website' })
+  privacy(): void {}
 
   @Public()
   @Get('terms')
@@ -55,8 +38,7 @@ export class LegalController {
 
   @Public()
   @Get('delete-account')
-  @Header('Content-Type', 'text/html; charset=utf-8')
-  deleteAccount(): string {
-    return DELETE_ACCOUNT;
-  }
+  @Redirect(`${PUBLIC_SITE_AR}/delete-account`, 307)
+  @ApiTemporaryRedirectResponse({ description: 'Canonical account-deletion request on the public website' })
+  deleteAccount(): void {}
 }
