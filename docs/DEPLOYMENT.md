@@ -120,6 +120,9 @@ and staff flows were not exercised in this deployment check.
   agreed launch scope. OTP currently uses `LoggingOtpSender`, which prints
   codes instead of delivering SMS; backend production startup now fails until
   a real OTP provider is selected and wired. Do not bypass this check.
+- Do not run `npm run db:seed` against production: it also creates demo accounts.
+  Set the booking fee (`SERVICE_FEE`, 15.00 EGP) through the admin policy
+  screen instead. Changing the seed does not change an existing database.
 - Payment and push integrations can still be unset, but related actions fail
   at runtime until their providers are configured. Only expose capabilities
   whose credentials and live provider flows have been verified.

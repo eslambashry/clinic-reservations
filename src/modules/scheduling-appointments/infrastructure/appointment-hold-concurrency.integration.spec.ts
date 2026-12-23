@@ -36,6 +36,7 @@ import { RequestContextService } from '../../../shared/core/context/request-cont
 import { ConflictError } from '../../../shared/core/errors/domain-errors';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PolicyConfigReader } from '../../../shared/kernel/policy-config/policy-config.reader';
+import { ServiceFeeReader } from '../../../shared/kernel/policy-config/service-fee.reader';
 import { PrismaModule } from '../../../shared/kernel/prisma/prisma.module';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 
@@ -84,6 +85,7 @@ describe('Appointment booking loop (integration)', () => {
         RequestContextService,
         OutboxService,
         PolicyConfigReader,
+        ServiceFeeReader,
         AffiliationRepository,
         ClinicStaffAssignmentRepository,
         DoctorRepository,
@@ -123,6 +125,10 @@ describe('Appointment booking loop (integration)', () => {
     getAppointment = moduleRef.get(GetAppointmentUseCase);
     updateVisitStatus = moduleRef.get(UpdateAppointmentVisitStatusUseCase);
 
+    if (!(await prisma.policyConfig.findFirst({ where: { policy_type: 'SERVICE_FEE', region_code: 'EG' } }))) {
+      await prisma.policyConfig.create({ data: { region_code: 'EG', policy_type: 'SERVICE_FEE', value: { amount: '15.00' } } });
+    }
+
     await prisma.specialty.create({ data: { code: specialtyCode, name_ar: 'تخصص اختبار' } });
 
     const clinic = await prisma.clinic.create({ data: { legal_name: `Test Clinic ${suffix}`, brand_name: `Test Clinic ${suffix}`, status: 'VERIFIED' } });
@@ -151,12 +157,13 @@ describe('Appointment booking loop (integration)', () => {
     for (let i = 0; i < CONCURRENT_PATIENTS; i++) {
       const patient = await prisma.user.create({ data: { phone: `+2011${suffix}${i}`, first_name: `Patient${i}`, last_name: 'Test' } });
       patientUserIds.push(patient.id);
+      // Confirming debits the service fee from the patient's balance.
+      await prisma.wallet.create({ data: { user_id: patient.id, currency: 'EGP', balance: '1000.00' } });
     }
   }, 30000);
 
   afterAll(async () => {
-    // Pay-at-clinic confirms now capture a real PaymentIntent (File 12 Part
-    // 36) — collect the ids before the Appointment rows referencing them
+    // Confirming captures a real PaymentIntent (File 12 Part 36) — collect the ids before the Appointment rows referencing them
     // are deleted, so the payments-side rows don't leak into the live DB.
     const appointmentsToClean = await prisma.appointment.findMany({
       where: { doctor_clinic_affiliation_id: affiliationId },
@@ -167,6 +174,7 @@ describe('Appointment booking loop (integration)', () => {
     await prisma.appointment.deleteMany({ where: { doctor_clinic_affiliation_id: affiliationId } });
     await prisma.appointmentHold.deleteMany({ where: { slot: { doctor_clinic_affiliation_id: affiliationId } } });
     await prisma.appointmentSlot.deleteMany({ where: { doctor_clinic_affiliation_id: affiliationId } });
+    await prisma.wallet.deleteMany({ where: { user_id: { in: patientUserIds } } });
     if (paymentIntentIds.length > 0) {
       await prisma.refund.deleteMany({ where: { payment_intent_id: { in: paymentIntentIds } } });
       await prisma.paymentSplit.deleteMany({ where: { payment_intent_id: { in: paymentIntentIds } } });
@@ -235,7 +243,7 @@ describe('Appointment booking loop (integration)', () => {
     const hold = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slot.id, patientId }, actor);
 
     const outcomes = await Promise.allSettled(
-      Array.from({ length: 3 }, () => confirmAppointment.execute(hold.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor)),
+      Array.from({ length: 3 }, () => confirmAppointment.execute(hold.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor)),
     );
 
     const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
@@ -252,7 +260,7 @@ describe('Appointment booking loop (integration)', () => {
     const actor = { sub: patientId, roleMembershipId: randomUUID(), roleCode: 'PATIENT', contextType: 'PATIENT', permissions: [] } as any;
 
     const hold = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slot.id, patientId }, actor);
-    const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
+    const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor);
 
     // A patient's own cancellation is never refunded (File 12 Part 59).
     const result = await cancelAppointment.execute(confirmed.appointmentId, { reason: 'PATIENT_REQUEST' }, actor);
@@ -273,7 +281,7 @@ describe('Appointment booking loop (integration)', () => {
     const actor = { sub: patientId, roleMembershipId: randomUUID(), roleCode: 'PATIENT', contextType: 'PATIENT', permissions: [] } as any;
 
     const hold = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: oldSlot.id, patientId }, actor);
-    const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
+    const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor);
     const original = await prisma.appointment.findUniqueOrThrow({ where: { id: confirmed.appointmentId } });
 
     const rescheduled = await rescheduleAppointment.execute(confirmed.appointmentId, { newSlotId: newSlot.id }, actor);
@@ -301,9 +309,9 @@ describe('Appointment booking loop (integration)', () => {
     const slotA = await freshOpenSlot(ahead(9, 2, 9));
     const slotB = await freshOpenSlot(ahead(9, 2, 10));
     const holdA = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slotA.id, patientId }, actor);
-    const confirmedA = await confirmAppointment.execute(holdA.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
+    const confirmedA = await confirmAppointment.execute(holdA.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor);
     const holdB = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slotB.id, patientId }, actor);
-    const confirmedB = await confirmAppointment.execute(holdB.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
+    const confirmedB = await confirmAppointment.execute(holdB.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor);
 
     const firstPage = await listAppointments.execute({ limit: 1 }, actor);
     expect(firstPage.items).toHaveLength(1);
@@ -340,7 +348,7 @@ describe('Appointment booking loop (integration)', () => {
       const slot = await freshOpenSlot(ahead(10, 1, hourOffset));
       const actor = patientActor(patientId);
       const hold = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slot.id, patientId }, actor);
-      const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
+      const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'INTERNAL_WALLET' }, actor);
       await prisma.appointmentSlot.update({
         where: { id: slot.id },
         data: { start_at: startAt, end_at: new Date(startAt.getTime() + 20 * 60 * 1000) },

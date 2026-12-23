@@ -72,6 +72,10 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   LAB_HAS_NO_BRANCH: 'لا يمكن إنشاء حساب موظف قبل إضافة فرع للمعمل.',
   LAB_BRANCH_REQUIRED: 'يجب تحديد فرع المعمل لهذا الحساب.',
 
+  CURRENT_PASSWORD_REQUIRED: 'أدخل كلمة المرور الحالية.',
+  WRONG_PASSWORD: 'كلمة المرور الحالية غير صحيحة.',
+  PROVIDER_VERIFICATION_REQUIRED: 'يجب توثيق الجهة قبل إنشاء حساب المسؤول.',
+
   // ── Generic envelope codes ──────────────────────────────────────────────
   VALIDATION_ERROR: 'البيانات المُرسَلة غير صحيحة. راجع الحقول ثم أعد المحاولة.',
   RESOURCE_NOT_FOUND: 'العنصر المطلوب غير موجود.',

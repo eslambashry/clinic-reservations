@@ -35,6 +35,22 @@ are not the same thing and are not used interchangeably here.
 
 ## 1. Evidence log
 
+### Release candidate `release/2026-12-23` (2026-12-23)
+
+- Contents: `staging` @ `16c8a0e`, plus rejection of old access tokens after
+  account deletion, a 15.00 EGP default booking fee for new databases, and
+  tests updated to the current payment flow. `main` held no extra changes.
+- Local evidence: 2478 unit, 115 integration and 127 HTTP tests pass; type
+  check, lint (0 errors) and build pass; the API and worker modules start.
+- Migrations: applied to an empty database, and to a seeded database at the
+  `main` schema. Row counts stayed the same in 60 tables, and the result
+  matches the Prisma schema.
+- Refund races on real Postgres: one refund row and one gateway call per
+  payment. The gateway was a stand-in; no live refund has been made.
+- Still open: no Production environment exists, live gateway keys are missing,
+  and medical-history retention is not approved. Keep
+  `DOCTOR_MEDICAL_HISTORY_ENABLED` off in Production until it is.
+
 ### Git branch reconciliation (2026-10-04)
 
 - The user authorized publishing the reviewed updates to backend
@@ -948,7 +964,7 @@ been reviewed in this plan yet; they are not implied green.
 | Rescheduling | patient / doctor / assistant | implemented (one step, payment carried over) with approved rules; LR-015 fixed | wired; contract fixed (LR-021) | scoped; assistant to assigned branches | unit + integration + e2e | not on device | NEEDS HARDENING | device smoke |
 | Visit status + COMPLETED/NO_SHOW | doctor / assistant | implemented with approved rules | wired; day window, NO_SHOW/TIME_EXPIRED labels | scoped | unit + integration + e2e | not on device | NEEDS HARDENING | run reconciliation per environment (authorization needed); device smoke |
 | Appointment lists / detail | patient / doctor | implemented; patient response carries actual branch zone | wired; branch-time display fixed LR-018 | scoped | integration + actual non-Cairo HTTP + Flutter controls | local contract verified; device UNVERIFIED | NEEDS HARDENING | device display/interaction smoke |
-| Service-fee payments and refunds (2026-12-23, replaces wallet balance / history) | patient | implemented (File 12 Part 59), not deployed; migration `20261223120000_service_fee_gateway_refunds` pending | wired (Payments page); wallet removed from the app | patient own | unit only; DB-backed specs not run | UNVERIFIED | **BLOCKED** | deploy backend and migration, then a real Paymob test-mode refund by card and by mobile wallet |
+| Service-fee payments and refunds (2026-12-23, replaces wallet balance / history) | patient | implemented (File 12 Part 59); deployed to staging 2026-12-23 without Paymob keys | wired (Payments page); wallet removed from the app | patient own | unit only; DB-backed specs not run | UNVERIFIED | **BLOCKED** | deploy backend and migration, then a real Paymob test-mode refund by card and by mobile wallet |
 | Wallet top-up (Paymob) | patient | endpoint kept for installed builds up to 33 | removed 2026-12-23 | patient | unit | — | **RETIRED** | remove the endpoint once old builds are gone |
 | Wallet transfer / refund request / linked cards / pay bills | patient | none | removed 2026-12-23 | — | — | — | **RETIRED** | none |
 | Prescriptions (patient upload) | patient / pharmacy staff | implemented; private storage, signed reads; branch-order staff read/review | wired | patient own; pharmacy staff through authorized branch orders | unit + privacy/concurrency integration | needs live ImageKit/signing | NEEDS HARDENING | live provider/client verification; PM-SEC-01 approved |

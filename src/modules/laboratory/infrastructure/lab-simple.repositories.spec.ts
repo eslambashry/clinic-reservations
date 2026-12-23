@@ -157,11 +157,13 @@ describe('LabBranchRepository', () => {
 describe('LabStaffAssignmentRepository', () => {
   const repo = new LabStaffAssignmentRepository();
 
-  it('acquireProvisioningLock issues an advisory lock query', async () => {
+  it('acquireProvisioningLock locks the laboratory row', async () => {
     const db = { $queryRaw: jest.fn().mockResolvedValue([]) } as any;
     await repo.acquireProvisioningLock(db, 'lab-1');
     expect(db.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(db.$queryRaw.mock.calls[0][0].values).toContain('lab-staff:lab-1');
+    const sql = db.$queryRaw.mock.calls[0][0];
+    expect(sql.sql).toMatch(/FROM laboratories WHERE id = .* FOR UPDATE/);
+    expect(sql.values).toEqual(['lab-1']);
   });
 
   it('create upserts keyed on the membership', async () => {
