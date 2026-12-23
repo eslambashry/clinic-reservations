@@ -18,6 +18,7 @@ import { AuditLogRepository } from '../../audit/infrastructure/audit-log.reposit
 import { CaptureInternalWalletPaymentUseCase } from '../../payments/application/capture-internal-wallet-payment.use-case';
 import { CapturePayAtClinicPaymentUseCase } from '../../payments/application/capture-pay-at-clinic-payment.use-case';
 import { ProcessCancellationRefundUseCase } from '../../payments/application/process-cancellation-refund.use-case';
+import { RequestServiceFeeRefundUseCase } from '../../payments/application/request-service-fee-refund.use-case';
 import { PaymentIntentRepository } from '../../payments/infrastructure/payment-intent.repository';
 import { PaymentSplitRepository } from '../../payments/infrastructure/payment-split.repository';
 import { ProviderLedgerRepository } from '../../payments/infrastructure/provider-ledger.repository';
@@ -102,6 +103,7 @@ describe('Appointment booking loop (integration)', () => {
         CapturePayAtClinicPaymentUseCase,
         CaptureInternalWalletPaymentUseCase,
         ProcessCancellationRefundUseCase,
+        RequestServiceFeeRefundUseCase,
         CreateHoldUseCase,
         ConfirmAppointmentUseCase,
         CancelAppointmentUseCase,
@@ -252,12 +254,9 @@ describe('Appointment booking loop (integration)', () => {
     const hold = await createHold.execute({ doctorClinicAffiliationId: affiliationId, slotId: slot.id, patientId }, actor);
     const confirmed = await confirmAppointment.execute(hold.holdId, { paymentMethod: 'PAY_AT_CLINIC' as any }, actor);
 
-    // The affiliation's consult_fee is 100.00 (beforeAll) and the seeded
-    // CANCELLATION_TIER policy is 10% (src/db/seed.ts) — a real fee/refund
-    // is now computed from the payment captured at confirm time (File 12
-    // Part 36), no longer hardcoded 0/0.
+    // A patient's own cancellation is never refunded (File 12 Part 59).
     const result = await cancelAppointment.execute(confirmed.appointmentId, { reason: 'PATIENT_REQUEST' }, actor);
-    expect(result).toEqual({ status: 'CANCELLED', refundAmount: 90, feeApplied: 10 });
+    expect(result).toEqual({ status: 'CANCELLED', refundAmount: 0, feeApplied: 0 });
 
     const appointment = await prisma.appointment.findUniqueOrThrow({ where: { id: confirmed.appointmentId } });
     expect(appointment.status).toBe('CANCELLED');

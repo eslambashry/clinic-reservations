@@ -21,7 +21,9 @@ export interface RequestWithdrawalInput {
 
 /**
  * `POST /v1/wallet/withdrawals`. Rules: amount <= balance, amount >= current
- * service fee (auto minimum), one PENDING request per patient (the DB partial
+ * service fee (auto minimum) unless it is the whole balance — patients can no
+ * longer top up, so a small leftover must still be payable (File 12 Part 59) —
+ * and one PENDING request per patient (the DB partial
  * unique index is the real guard). The balance is debited immediately, in the
  * same transaction that creates the request, with the same conditional
  * `UPDATE ... WHERE balance >= amount` every wallet debit uses.
@@ -52,11 +54,11 @@ export class RequestWithdrawalUseCase {
     const row = await this.prisma.$transaction(async (tx) => {
       const fee = await this.serviceFee.get(tx);
       const minAmount = computeMinWithdrawal(fee.amount);
-      if (Number(input.amount) < Number(minAmount)) {
+      const wallet = await this.wallets.getOrCreate(tx, input.userId, fee.currency);
+      if (Number(input.amount) < Number(minAmount) && !wallet.balance.equals(input.amount)) {
         throw new BusinessRuleError('WITHDRAWAL_BELOW_MINIMUM', `الحد الأدنى للسحب هو ${minAmount} ${fee.currency}.`, { minAmount });
       }
 
-      const wallet = await this.wallets.getOrCreate(tx, input.userId, fee.currency);
       const id = randomUUID();
       const amount = Number(input.amount).toFixed(2);
 
@@ -79,7 +81,7 @@ export class RequestWithdrawalUseCase {
 
       const debited = await this.wallets.debit(tx, wallet.id, amount);
       if (!debited) {
-        throw new BusinessRuleError('INSUFFICIENT_WALLET_BALANCE', 'مبلغ السحب أكبر من رصيد المحفظة.', { required: amount });
+        throw new BusinessRuleError('INSUFFICIENT_WALLET_BALANCE', 'المبلغ المطلوب أكبر من المبلغ المستحق لك.', { required: amount });
       }
       const after = await this.wallets.findById(tx, wallet.id);
 

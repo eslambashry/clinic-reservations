@@ -157,25 +157,7 @@ export class PaymobPaymentGatewayAdapter implements PaymentGatewayPort {
    */
   async queryTransaction(merchantReference: string): Promise<GatewayTransactionInquiry> {
     const authToken = await this.getAuthToken();
-    let transaction: Record<string, any>;
-    try {
-      const response = await fetch(`${PAYMOB_BASE_URL}/api/ecommerce/orders/transaction_inquiry`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ auth_token: authToken, merchant_order_id: merchantReference }),
-      });
-      if (response.status === 404) {
-        return { status: 'NOT_FOUND' };
-      }
-      if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        throw new Error(`Paymob transaction_inquiry responded ${response.status}: ${text}`);
-      }
-      transaction = (await response.json()) as Record<string, any>;
-    } catch (error) {
-      this.logger.error({ err: error }, 'Paymob transaction inquiry failed');
-      throw new ExternalProviderError('Paymob', 502, error);
-    }
+    const transaction = await this.fetchTransactionByMerchantReference(authToken, merchantReference);
 
     if (!transaction || transaction.id === undefined || transaction.id === null) {
       return { status: 'NOT_FOUND' };
@@ -188,19 +170,75 @@ export class PaymobPaymentGatewayAdapter implements PaymentGatewayPort {
     return { status: parsed.success ? 'PAID' : 'FAILED', event: parsed, rawBody: transaction };
   }
 
-  async refund(gatewayReference: string, amount: string): Promise<{ gatewayRefundReference?: string }> {
-    // Paymob's refund endpoint keys off its own transaction id, not our
-    // merchant reference — callers of this adapter are expected to have
-    // stored that transaction id in `PaymentAttempt.metadata` at capture
-    // time (Part 50.6); this method resolves it from the same webhook
-    // payload's `obj.id` when available via the caller-supplied reference.
+  /**
+   * File 12 Part 59. Paymob's refund endpoint is keyed by its own transaction
+   * id. The transaction is always read first: it says whether the payment
+   * really succeeded and whether it was already refunded or voided (an earlier
+   * call that timed out, or Ops on the Paymob dashboard), which is what makes
+   * a repeat safe.
+   * ASSUMPTIONS TO VERIFY with a real test-mode refund, for card AND wallet:
+   * the `refunded_amount_cents`/`is_refunded`/`is_voided` fields, and that an
+   * accepted refund answers `success: true`.
+   */
+  async refund(gatewayReference: string, amount: string, gatewayTransactionId?: string): Promise<{ gatewayRefundReference?: string }> {
+    const amountCents = toAmountCents(amount);
     const authToken = await this.getAuthToken();
-    const response = await this.request<{ id?: number }>(
+    const transaction = gatewayTransactionId
+      ? await this.fetchTransactionById(authToken, gatewayTransactionId)
+      : await this.fetchTransactionByMerchantReference(authToken, gatewayReference);
+
+    if (!transaction || transaction.id === undefined || transaction.id === null) {
+      throw refundError(`No Paymob transaction found for ${gatewayReference}`);
+    }
+    if (isAlreadyReturned(transaction, amountCents)) {
+      return { gatewayRefundReference: String(transaction.id) };
+    }
+    if (transaction.success !== true || transaction.pending === true) {
+      throw refundError(`Paymob transaction ${transaction.id} is not a successful payment`);
+    }
+
+    const response = await this.request<{ id?: number; success?: boolean; pending?: boolean }>(
       '/api/acceptance/void_refund/refund',
-      { transaction_id: gatewayReference, amount_cents: toAmountCents(amount) },
+      { transaction_id: String(transaction.id), amount_cents: amountCents },
       authToken,
     );
+    if (response.success !== true || response.pending === true) {
+      throw refundError(`Paymob did not accept the refund of transaction ${transaction.id}`);
+    }
     return { gatewayRefundReference: response.id?.toString() };
+  }
+
+  /** `null` when Paymob has no transaction for this merchant reference yet. */
+  private async fetchTransactionByMerchantReference(authToken: string, merchantReference: string): Promise<Record<string, any> | null> {
+    return this.fetchTransaction(`${PAYMOB_BASE_URL}/api/ecommerce/orders/transaction_inquiry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auth_token: authToken, merchant_order_id: merchantReference }),
+    });
+  }
+
+  private async fetchTransactionById(authToken: string, transactionId: string): Promise<Record<string, any> | null> {
+    return this.fetchTransaction(`${PAYMOB_BASE_URL}/api/acceptance/transactions/${encodeURIComponent(transactionId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  }
+
+  private async fetchTransaction(url: string, init: RequestInit): Promise<Record<string, any> | null> {
+    try {
+      const response = await fetch(url, init);
+      if (response.status === 404) {
+        return null;
+      }
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new Error(`Paymob transaction lookup responded ${response.status}: ${text}`);
+      }
+      return (await response.json()) as Record<string, any>;
+    } catch (error) {
+      this.logger.error({ err: error }, 'Paymob transaction inquiry failed');
+      throw new ExternalProviderError('Paymob', 502, error);
+    }
   }
 
   private async requestPaymentKey(input: InitiatePaymentInput, integrationId: string): Promise<string> {
@@ -336,4 +374,17 @@ function secondsUntil(expiresAt: Date): number {
 /** Paymob's wallet `identifier` is the local number (`01XXXXXXXXX`); the DTO also accepts `+201XXXXXXXXX`. */
 export function toLocalEgyptMobile(phone: string): string {
   return phone.startsWith('+20') ? `0${phone.slice(3)}` : phone;
+}
+
+/** Whether the money already went back: refunded in full, voided, or the lookup answered with the refund transaction itself. */
+function isAlreadyReturned(transaction: Record<string, any>, amountCents: number): boolean {
+  if (transaction.is_voided === true || (transaction.is_refund === true && transaction.success === true)) {
+    return true;
+  }
+  const refundedCents = transaction.refunded_amount_cents;
+  return refundedCents === undefined || refundedCents === null ? transaction.is_refunded === true : Number(refundedCents) >= amountCents;
+}
+
+function refundError(message: string): ExternalProviderError {
+  return new ExternalProviderError('Paymob', 502, new Error(message));
 }

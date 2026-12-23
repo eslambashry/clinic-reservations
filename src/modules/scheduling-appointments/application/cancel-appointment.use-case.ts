@@ -1,15 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { AuditService } from '../../audit/application/audit.service';
 import { GetAffiliationBillingInfoUseCase } from '../../provider-directory/application/get-affiliation-billing-info.use-case';
 import { ListAssistantUserIdsForBranchUseCase } from '../../provider-directory/application/list-assistant-user-ids-for-branch.use-case';
-// DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
-// import { ProcessCancellationRefundUseCase } from '../../payments/application/process-cancellation-refund.use-case';
+import { RequestServiceFeeRefundUseCase } from '../../payments/application/request-service-fee-refund.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
-import { DomainError, BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from '../../../shared/core/errors/domain-errors';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
-import { REGION_CONSTANTS } from '../../../shared/config/constants';
-import { PolicyConfigReader } from '../../../shared/kernel/policy-config/policy-config.reader';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { isAppointmentInScope, ResolveAppointmentScopeUseCase } from './resolve-appointment-scope.use-case';
 import { assertBookingChangeAllowed } from './booking-change.guard';
@@ -41,12 +37,11 @@ export interface CancelAppointmentResult {
  * Only a `CONFIRMED` appointment whose patient is still `WAITING` is
  * cancellable (PM-APPT-02), and a patient may only cancel before the slot
  * starts (PM-APPT-01); see `assertBookingChangeAllowed`.
- * `feeApplied`/`refundAmount` are now computed for real (Part 36) from the
- * flat `CANCELLATION_TIER` policy against the appointment's captured
- * payment — provider-initiated cancellations always waive the fee entirely
- * (File 11 line 475). Appointments with no `payment_intent_id` (pre-Phase-5
- * rows, or any future path that legitimately produces one) fall through to
- * `0`/`0` rather than erroring.
+ *
+ * `refundAmount` (File 12 Part 59): the whole service fee when the doctor
+ * cancels, `0` when the patient does. The refund is only requested here; the
+ * worker sends it back to the card / e-wallet that paid. `feeApplied` is
+ * always `0` and stays for client compatibility.
  */
 @Injectable()
 export class CancelAppointmentUseCase {
@@ -54,9 +49,7 @@ export class CancelAppointmentUseCase {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(AppointmentRepository) private readonly appointments: AppointmentRepository,
     @Inject(AppointmentSlotRepository) private readonly slots: AppointmentSlotRepository,
-    @Inject(PolicyConfigReader) private readonly policyConfig: PolicyConfigReader,
-    // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
-    // @Inject(ProcessCancellationRefundUseCase) private readonly refund: ProcessCancellationRefundUseCase,
+    @Inject(RequestServiceFeeRefundUseCase) private readonly requestRefund: RequestServiceFeeRefundUseCase,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(ResolveAppointmentScopeUseCase) private readonly appointmentScope: ResolveAppointmentScopeUseCase,
@@ -114,21 +107,14 @@ export class CancelAppointmentUseCase {
 
       await this.slots.releaseBooked(tx, appointment.slot_id);
 
-      // The service fee is NEVER refunded on cancellation (the fee is not a deposit on the visit).
-      const refundAmount = 0;
+      // File 12 Part 59: a doctor's cancellation gives the patient their whole
+      // service fee back; a patient's own cancellation does not.
+      let refundAmount = 0;
+      if (scope.kind === 'DOCTOR' && appointment.payment_intent_id) {
+        const refund = await this.requestRefund.execute(tx, { paymentIntentId: appointment.payment_intent_id, reason: 'DOCTOR_CANCELLED' });
+        refundAmount = Number(refund.refundAmount);
+      }
       const feeApplied = 0;
-      // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
-      // let refundAmount = 0;
-      // let feeApplied = 0;
-      // if (appointment.payment_intent_id) {
-      // // Provider-initiated cancellation is always a full refund, no fee
-      // // tier applies (File 11 line 475) — bypasses the CANCELLATION_TIER
-      // // read entirely rather than reading then overriding it.
-      // const feePercent = input.reason === 'PROVIDER_REQUEST' ? 0 : await this.readCancellationFeePercent(tx);
-      // const result = await this.refund.execute(tx, { paymentIntentId: appointment.payment_intent_id, feePercent });
-      // refundAmount = Number(result.refundAmount);
-      // feeApplied = Number(result.feeApplied);
-      // }
 
       await this.audit.record(tx, {
         actorUserId: actor.sub,
@@ -175,17 +161,5 @@ export class CancelAppointmentUseCase {
 
       return { status: 'CANCELLED' as const, refundAmount, feeApplied };
     }, { timeout: 15000 });
-  }
-
-  private async readCancellationFeePercent(tx: Prisma.TransactionClient): Promise<number> {
-    const value = await this.policyConfig.getValue<{ feePercent: number }>(
-      tx,
-      REGION_CONSTANTS.DEFAULT_REGION_CODE,
-      'CANCELLATION_TIER',
-    );
-    if (value === null) {
-      throw new DomainError(500, 'CANCELLATION_TIER_NOT_CONFIGURED', 'سياسة الإلغاء غير مُهيّأة لهذه المنطقة. تواصل مع الدعم.');
-    }
-    return value.feePercent;
   }
 }

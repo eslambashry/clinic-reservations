@@ -948,9 +948,9 @@ been reviewed in this plan yet; they are not implied green.
 | Rescheduling | patient / doctor / assistant | implemented (one step, payment carried over) with approved rules; LR-015 fixed | wired; contract fixed (LR-021) | scoped; assistant to assigned branches | unit + integration + e2e | not on device | NEEDS HARDENING | device smoke |
 | Visit status + COMPLETED/NO_SHOW | doctor / assistant | implemented with approved rules | wired; day window, NO_SHOW/TIME_EXPIRED labels | scoped | unit + integration + e2e | not on device | NEEDS HARDENING | run reconciliation per environment (authorization needed); device smoke |
 | Appointment lists / detail | patient / doctor | implemented; patient response carries actual branch zone | wired; branch-time display fixed LR-018 | scoped | integration + actual non-Cairo HTTP + Flutter controls | local contract verified; device UNVERIFIED | NEEDS HARDENING | device display/interaction smoke |
-| Wallet balance / history | patient | implemented | wired | patient | wallet concurrency integration green | UNVERIFIED | NEEDS HARDENING | contract parity |
-| Wallet top-up (Paymob) | patient | implemented | wired, external checkout | patient | unit | no live gateway | **BLOCKED** | Paymob production credentials + live webhook (DEC-001) |
-| Wallet transfer / refund request / linked cards / pay bills | patient | none | UI behind `isMock`, `Navigator`-only, release builds refuse the mock URL | — | — | — | **FUTURE** (FEATURE FLAGGED in UI) | backend contract when scheduled; keep UI, no production calls |
+| Service-fee payments and refunds (2026-12-23, replaces wallet balance / history) | patient | implemented (File 12 Part 59), not deployed; migration `20261223120000_service_fee_gateway_refunds` pending | wired (Payments page); wallet removed from the app | patient own | unit only; DB-backed specs not run | UNVERIFIED | **BLOCKED** | deploy backend and migration, then a real Paymob test-mode refund by card and by mobile wallet |
+| Wallet top-up (Paymob) | patient | endpoint kept for installed builds up to 33 | removed 2026-12-23 | patient | unit | — | **RETIRED** | remove the endpoint once old builds are gone |
+| Wallet transfer / refund request / linked cards / pay bills | patient | none | removed 2026-12-23 | — | — | — | **RETIRED** | none |
 | Prescriptions (patient upload) | patient / pharmacy staff | implemented; private storage, signed reads; branch-order staff read/review | wired | patient own; pharmacy staff through authorized branch orders | unit + privacy/concurrency integration | needs live ImageKit/signing | NEEDS HARDENING | live provider/client verification; PM-SEC-01 approved |
 | Provider clinical requests | doctor / assistant | implemented | wired | scoped | unit + e2e spec (§1.1) | UNVERIFIED | NEEDS HARDENING | Part 51.10 gates |
 | Pharmacy fulfilment | pharmacy staff (dashboard) | implemented | order creation only | branch-scoped | workflow + broadcast integration green | dashboard UNVERIFIED | NEEDS HARDENING | dashboard verification |
@@ -973,7 +973,7 @@ None of these can be closed from mocks.
   or deployed its working-tree patches. Remote/deployed parity needs fresh proof.
 - SMS/OTP provider: not selected (`LoggingOtpSender` only; production fails closed).
 - FCM/APNs: `FIREBASE_PROJECT_ID` path unverified in a real project.
-- Paymob: production credentials, live HMAC webhook, refund path.
+- Paymob: production credentials, live HMAC webhook, and one real refund per method (the refund path is implemented, File 12 Part 59, but was never run against Paymob).
 - ImageKit: production keys, private-file access review.
 - Database: backup **and restore** rehearsal, migration rehearsal, rollback procedure.
 - Mobile: Android signed release build + device smoke; iOS signing/build on macOS.

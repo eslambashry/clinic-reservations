@@ -15,7 +15,7 @@ The worker checks recently added or updated schedule templates every five minute
 
 **Phase 4 (Appointments) is complete** (Part 35). Implemented and tested against a real local Postgres (unit + integration, `appointment-hold-concurrency.integration.spec.ts`):
 - `POST /v1/appointments/hold` / `POST /v1/appointments/{holdId}/confirm` — pay-at-clinic only, Payments module doesn't exist yet (Part 35.4).
-- `POST /v1/appointments/{appointmentId}/cancel` — patient-only (Part 35.8), `feeApplied`/`refundAmount` always `0` in this phase (Part 35.7).
+- `POST /v1/appointments/{appointmentId}/cancel` — patient or doctor side. When the doctor cancels, the paid service fee is refunded in full and returned as `refundAmount`; when the patient cancels it is `0`. `feeApplied` is always `0` (File 12 Part 59).
 - `POST /v1/appointments/{appointmentId}/reschedule` — releases the old slot, creates a fresh hold on the new one (same affiliation only, Part 35.11); the patient still calls `/confirm` on the returned `holdId` (Part 35.10/35.12).
 - `GET /v1/appointments` (cursor-paginated by slot `start_at`, Part 35.15) / `GET /v1/appointments/{id}` — both patient-only in this increment (Part 35.14), response shape per Part 35.17.
 - `HoldExpiryJob` reaper (every minute).

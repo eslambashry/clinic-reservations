@@ -15,7 +15,7 @@
 Card and wallet now work the same way: open `redirectUrl`, wait for the return page, then poll the appointment.
 
 **Unchanged:**
-- Topping up the in-app MedSuper wallet (`POST /v1/wallet/top-up`) is still card only. Wallet top-up through a mobile wallet is postponed until it's confirmed whether Paymob supports it.
+- The in-app MedSuper wallet is retired (2026-12-23): new app builds have no wallet, no top-up and no `INTERNAL_WALLET` payment.
 - The patient pays the **service fee** only, which is `amount` in the response.
 
 ## 1. Start the payment
@@ -96,7 +96,7 @@ Card and wallet now work the same way: open `redirectUrl`, wait for the return p
 - **Polling:** every 2–3 seconds, for up to about 60 seconds. Confirmation usually arrives within seconds of paying.
 - **No answer after 60 seconds:** show "your payment is being confirmed; we'll notify you". A background check with Paymob confirms late payments automatically.
 - **Push notifications** (`AppointmentConfirmed`, `PaymentCaptured`, `PaymentFailed`) can update the screen sooner, but polling is the source of truth.
-- **If the payment arrives after `expiresAt`:** the hold was already released, so no appointment is created. The amount is **credited to the patient's MedSuper wallet** automatically (push `PaymentAutoRefunded`).
+- **If the payment arrives after `expiresAt`:** the hold was already released, so no appointment is created. The amount is **refunded automatically to the same card or mobile wallet** (File 12 Part 59). The patient gets a `PaymentAutoRefunded` push when the refund starts and `RefundIssued` when it is done, and sees it in `GET /v1/payments/mine`.
 
 ## 4. Retry
 
@@ -121,3 +121,38 @@ Messages come back in Arabic in `error.message`. Show them as-is.
 - **Paymob test mode:** use Paymob's published test cards and wallet numbers (Paymob dashboard → Documentation).
 - **Transactions:** each one appears in the Paymob dashboard under **Transactions** as `Card` or `Wallet`.
 - **Wallet number:** if Paymob rejects one in test, that's a test-mode limitation. Use Paymob's test wallet number.
+
+## Payments list and refunds (2026-12-23)
+
+`GET /v1/payments/mine?cursor&limit` (PATIENT) returns the service fees the patient paid, newest first:
+
+```json
+{
+  "payments": [
+    {
+      "id": "…",
+      "amount": "25.00",
+      "currency": "EGP",
+      "method": "CARD",
+      "status": "REFUND_PENDING",
+      "paidAt": "2026-12-20T10:00:00.000Z",
+      "appointmentId": null,
+      "doctorName": null,
+      "appointmentStartAt": null,
+      "refund": {
+        "amount": "25.00",
+        "reason": "HOLD_EXPIRED_BEFORE_PAYMENT_CONFIRMED",
+        "destination": "ORIGINAL_METHOD",
+        "requestedAt": "2026-12-20T10:00:00.000Z",
+        "completedAt": null
+      }
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+- `status`: `PAID`, `REFUND_PENDING` or `REFUNDED`.
+- `refund.reason`: `HOLD_EXPIRED_BEFORE_PAYMENT_CONFIRMED`, `DOCTOR_CANCELLED`, or `APPOINTMENT_CANCELLED` on older rows.
+- `refund.destination`: `ORIGINAL_METHOD`, `APP_BALANCE` (older refunds) or `null` (not recorded).
+- When a doctor cancels, `POST /v1/appointments/{id}/cancel` returns the fee in `refundAmount`. When the patient cancels it returns `0`.
