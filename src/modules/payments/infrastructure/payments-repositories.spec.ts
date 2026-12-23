@@ -124,6 +124,35 @@ describe('RefundRepository', () => {
     expect(db.refund.create).toHaveBeenCalledWith({ data: { payment_intent_id: 'i', amount: '3.00', reason: 'r', status: 'COMPLETED' } });
   });
 
+  it('claims, retries and completes only the version it read, and only from the expected status', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const db: any = { refund: { updateMany } };
+    const at = new Date('2026-12-23T10:00:00Z');
+
+    await expect(repo.claim(db, 'r', 3)).resolves.toBe(false);
+    expect(updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'r', version: 3, status: { in: ['REQUESTED', 'PROCESSING'] } },
+      data: { status: 'PROCESSING', attempts: { increment: 1 }, version: { increment: 1 } },
+    });
+
+    await repo.releaseForRetry(db, 'r', 4, { nextAttemptAt: at, lastError: 'e' });
+    expect(updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'r', version: 4, status: 'PROCESSING' },
+      data: { status: 'REQUESTED', next_attempt_at: at, last_error: 'e', version: { increment: 1 } },
+    });
+
+    updateMany.mockResolvedValue({ count: 1 });
+    await expect(repo.markCompleted(db, 'r', 4, { gatewayRefundReference: 'g', completedAt: at })).resolves.toBe(true);
+    expect(updateMany.mock.lastCall[0].where).toEqual({ id: 'r', version: 4, status: 'PROCESSING' });
+  });
+
+  it('findDue leaves out refunds written as PROCESSING before the worker existed (attempts 0)', async () => {
+    const db: any = { refund: { findMany: jest.fn().mockResolvedValue([]) } };
+    const now = new Date('2026-12-23T10:00:00Z');
+    await repo.findDue(db, { now, staleBefore: now, limit: 5 });
+    expect(db.refund.findMany.mock.calls[0][0].where.OR[1]).toEqual({ status: 'PROCESSING', attempts: { gt: 0 }, updated_at: { lt: now } });
+  });
+
   it('sumCompleted without range, null sum -> zero', async () => {
     const db: any = { refund: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }) } };
     const total = await repo.sumCompleted(db, {});

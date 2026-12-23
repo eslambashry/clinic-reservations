@@ -29,6 +29,8 @@ export interface FinanceSummary {
   pendingWithdrawalsTotal: string;
   completedWithdrawalsTotal: string;
   refundTotal: string;
+  /** Refunds requested but not yet accepted by the gateway - still owed to patients (not date-filtered). */
+  pendingRefundsTotal: string;
   currency: string;
 }
 
@@ -63,13 +65,14 @@ export class GetFinanceSummaryUseCase {
 
     // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
     // const splitTotals = await this.paymentSplits.sumByType(this.prisma, range);
-    const [refundTotal, serviceFeeTotal, walletBalancesTotal, topUpTotal, pendingWithdrawals, completedWithdrawals] = await Promise.all([
+    const [refundTotal, serviceFeeTotal, walletBalancesTotal, topUpTotal, pendingWithdrawals, completedWithdrawals, pendingRefunds] = await Promise.all([
       this.refunds.sumCompleted(this.prisma, range),
       this.paymentIntents.sumCapturedAppointmentFees(this.prisma, range),
       this.wallets.sumBalances(this.prisma),
       this.walletTransactions.sumCompletedTopUps(this.prisma, range),
       this.withdrawals.sumByStatus(this.prisma, 'PENDING', range),
       this.withdrawals.sumByStatus(this.prisma, 'COMPLETED', range),
+      this.refunds.sumPending(this.prisma),
     ]);
 
     return {
@@ -82,6 +85,7 @@ export class GetFinanceSummaryUseCase {
       pendingWithdrawalsTotal: pendingWithdrawals.toFixed(2),
       completedWithdrawalsTotal: completedWithdrawals.toFixed(2),
       refundTotal: refundTotal.toFixed(2),
+      pendingRefundsTotal: pendingRefunds.toFixed(2),
       currency: PROVIDER_REGISTRATION_CONSTANTS.DEFAULT_CURRENCY,
     };
   }

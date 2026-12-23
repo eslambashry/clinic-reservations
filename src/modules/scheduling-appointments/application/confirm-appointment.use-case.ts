@@ -65,7 +65,7 @@ export class ConfirmAppointmentUseCase {
 
   async execute(holdId: string, input: ConfirmAppointmentInput, actor: AccessTokenPayload): Promise<ConfirmAppointmentResult> {
     if ((input.paymentMethod as string) === 'PAY_AT_CLINIC') {
-      throw new DomainError(422, 'PAYMENT_METHOD_NOT_SUPPORTED', 'الدفع في العيادة غير متاح. ادفع رسوم الخدمة من المحفظة أو بالبطاقة.');
+      throw new DomainError(422, 'PAYMENT_METHOD_NOT_SUPPORTED', 'الدفع في العيادة غير متاح. ادفع رسوم الخدمة بالبطاقة أو بالمحفظة الإلكترونية.');
     }
     if (input.paymentMethod === 'ONLINE') {
       // File 12 Part 50.1: CARD is asynchronous and

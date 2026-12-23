@@ -27,8 +27,7 @@ describe('CancelAppointmentUseCase', () => {
     const prisma = { $transaction: jest.fn((fn: any) => fn(tx)) };
     const appointments = { findById: jest.fn(), cancel: jest.fn() };
     const slots = { releaseBooked: jest.fn(), findById: jest.fn().mockResolvedValue(futureSlot) };
-    const policyConfig = { getValue: jest.fn() };
-    const refund = { execute: jest.fn() };
+    const refund = { execute: jest.fn().mockResolvedValue({ refundAmount: '12.00' }) };
     const audit = { record: jest.fn() };
     const outbox = { emit: jest.fn() };
     const appointmentScope = { execute: jest.fn().mockResolvedValue({ kind: 'PATIENT', patientUserId: 'patient-1' }) };
@@ -46,14 +45,14 @@ describe('CancelAppointmentUseCase', () => {
       prisma as any,
       appointments as any,
       slots as any,
-      policyConfig as any,
+      refund as any,
       audit as any,
       outbox as any,
       appointmentScope as any,
       affiliationBilling as any,
       assistantUserIds as any,
     );
-    return { tx, appointments, slots, policyConfig, refund, audit, outbox, appointmentScope, affiliationBilling, assistantUserIds, useCase };
+    return { tx, appointments, slots, refund, audit, outbox, appointmentScope, affiliationBilling, assistantUserIds, useCase };
   }
 
   it('404s when the appointment does not exist or belongs to a different patient', async () => {
@@ -148,26 +147,46 @@ describe('CancelAppointmentUseCase', () => {
     expect(doctorNotifyCalls).toHaveLength(0);
   });
 
-  it('never refunds on cancellation: the service fee is kept (refund 0, fee 0, no CANCELLATION_TIER read) even when a payment_intent_id is present', async () => {
-    const { appointments, policyConfig, refund, useCase } = setup();
+  it('never refunds on cancellation: the service fee is kept (refund 0, fee 0) when the patient cancels, even when a payment_intent_id is present', async () => {
+    const { appointments, refund, useCase } = setup();
     appointments.findById.mockResolvedValue(appointmentWithPayment);
     appointments.cancel.mockResolvedValue(true);
 
     const result = await useCase.execute('appointment-1', input, actor);
 
-    expect(policyConfig.getValue).not.toHaveBeenCalled();
     expect(refund.execute).not.toHaveBeenCalled();
     expect(result).toEqual({ status: 'CANCELLED', refundAmount: 0, feeApplied: 0 });
   });
 
-  it('also keeps the service fee for a provider-initiated cancellation', async () => {
-    const { appointments, policyConfig, refund, useCase } = setup();
+  it('refunds the whole service fee when the doctor cancels', async () => {
+    const { tx, appointments, appointmentScope, refund, useCase } = setup();
+    appointments.findById.mockResolvedValue(appointmentWithPayment);
+    appointments.cancel.mockResolvedValue(true);
+    appointmentScope.execute.mockResolvedValue({ kind: 'DOCTOR', doctorId: 'doctor-1', affiliationIds: ['aff-1'] });
+
+    const result = await useCase.execute('appointment-1', { reason: 'PROVIDER_REQUEST' }, actor);
+
+    expect(refund.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', reason: 'DOCTOR_CANCELLED' });
+    expect(result).toEqual({ status: 'CANCELLED', refundAmount: 12, feeApplied: 0 });
+  });
+
+  it('requests no refund when the doctor loses the race to cancel', async () => {
+    const { appointments, appointmentScope, refund, useCase } = setup();
+    appointments.findById.mockResolvedValue(appointmentWithPayment);
+    appointments.cancel.mockResolvedValue(false);
+    appointmentScope.execute.mockResolvedValue({ kind: 'DOCTOR', doctorId: 'doctor-1', affiliationIds: ['aff-1'] });
+
+    await expect(useCase.execute('appointment-1', { reason: 'PROVIDER_REQUEST' }, actor)).rejects.toMatchObject({ code: 'APPOINTMENT_STATE_CHANGED' });
+    expect(refund.execute).not.toHaveBeenCalled();
+  });
+
+  it('gives no refund to a patient who claims PROVIDER_REQUEST: who cancelled decides, not the reason sent', async () => {
+    const { appointments, refund, useCase } = setup();
     appointments.findById.mockResolvedValue(appointmentWithPayment);
     appointments.cancel.mockResolvedValue(true);
 
     const result = await useCase.execute('appointment-1', { reason: 'PROVIDER_REQUEST' }, actor);
 
-    expect(policyConfig.getValue).not.toHaveBeenCalled();
     expect(refund.execute).not.toHaveBeenCalled();
     expect(result).toEqual({ status: 'CANCELLED', refundAmount: 0, feeApplied: 0 });
   });

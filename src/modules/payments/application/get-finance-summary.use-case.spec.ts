@@ -6,7 +6,7 @@ describe('GetFinanceSummaryUseCase', () => {
   const dec = (v: string) => new Prisma.Decimal(v);
   const setup = (refund: Prisma.Decimal) => {
     const splitRepo = { sumByType: jest.fn() };
-    const refundRepo = { sumCompleted: jest.fn().mockResolvedValue(refund) };
+    const refundRepo = { sumCompleted: jest.fn().mockResolvedValue(refund), sumPending: jest.fn().mockResolvedValue(dec('12')) };
     const intents = { sumCapturedAppointmentFees: jest.fn().mockResolvedValue(dec('24')) };
     const wallets = { sumBalances: jest.fn().mockResolvedValue(dec('100.5')) };
     const walletTx = { sumCompletedTopUps: jest.fn().mockResolvedValue(dec('300')) };
@@ -34,6 +34,7 @@ describe('GetFinanceSummaryUseCase', () => {
       pendingWithdrawalsTotal: '50.00',
       completedWithdrawalsTotal: '70.25',
       refundTotal: '3.00',
+      pendingRefundsTotal: '12.00',
     });
     expect(typeof result.currency).toBe('string');
   });

@@ -120,7 +120,7 @@ export class ProcessCancellationRefundUseCase {
       }
     }
 
-    await this.outbox.emit(tx, 'RefundIssued', { paymentIntentId: intent.id, payerUserId: intent.payer_user_id, refundAmount, feeApplied });
+    await this.outbox.emit(tx, 'RefundIssued', { paymentIntentId: intent.id, payerUserId: intent.payer_user_id, refundAmount, feeApplied, currency: intent.currency, destination: 'APP_BALANCE' });
 
     return { refundAmount, feeApplied };
   }

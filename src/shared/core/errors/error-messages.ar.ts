@@ -59,7 +59,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   PHONE_ALREADY_REGISTERED: 'رقم الهاتف مسجَّل بالفعل في حساب آخر.',
   EMAIL_NOT_EDITABLE: 'لا يمكن تعديل البريد الإلكتروني من الملف الشخصي.',
   ACCOUNT_HAS_OPEN_APPOINTMENTS: 'لديك مواعيد قائمة. يرجى إلغاؤها أو إنهاؤها قبل حذف الحساب.',
-  ACCOUNT_HAS_WALLET_BALANCE: 'لديك رصيد في المحفظة. اسحب رصيدك أولًا ثم احذف الحساب.',
+  ACCOUNT_HAS_WALLET_BALANCE: 'لديك مبلغ مستحق في التطبيق. اطلب تحويله أولًا ثم احذف الحساب.',
   ACCOUNT_HAS_PENDING_WITHDRAWAL: 'لديك طلب سحب قيد المراجعة. انتظر تنفيذه أو ألغه قبل حذف الحساب.',
   LEGAL_VERSION_MISMATCH: 'نسخة الشروط والأحكام غير صحيحة.',
   STAFF_ALREADY_PROVISIONED: 'رقم الهاتف مُضاف بالفعل إلى فريق هذه الجهة.',
@@ -130,7 +130,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   SPECIALTY_PARENT_CYCLE: 'لا يمكن جعل التخصص تابعاً لنفسه أو لأحد تخصصاته الفرعية.',
 
   // ── Payments ────────────────────────────────────────────────────────────
-  PAYMENT_METHOD_NOT_SUPPORTED: 'طريقة الدفع غير متاحة. ادفع رسوم الخدمة من المحفظة أو بالبطاقة.',
+  PAYMENT_METHOD_NOT_SUPPORTED: 'طريقة الدفع غير متاحة. ادفع رسوم الخدمة بالبطاقة أو بالمحفظة الإلكترونية.',
   PAYMENT_AMOUNT_BELOW_MINIMUM: 'المبلغ أقل من الحد الأدنى المسموح به للدفع.',
   PAYMENT_AMOUNT_EXCEEDS_FEE: 'المبلغ أكبر من قيمة الكشف.',
   PAYMENT_AMOUNT_INVALID: 'مبلغ الدفع غير صالح.',
