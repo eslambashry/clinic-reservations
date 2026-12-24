@@ -34,6 +34,9 @@ const REQUIRED_SIGNED_KEYS = ['amount', 'currency', 'merchantOrderId', 'status',
  */
 const SIGNED_KEY_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
+/** Transactions that give a payment back. */
+const RETURN_OPERATIONS = new Set(['refund', 'partial_refund', 'void', 'reversal']);
+
 const FAILED_ORDER_STATUSES = new Set(['FAILED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'REVERSED']);
 
 interface KashierOrder {
@@ -138,7 +141,8 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
     const success = status === 'SUCCESS';
     return {
       gatewayReference: merchantOrderId,
-      gatewayTransactionId: deliveryKey(transactionId, status),
+      gatewayTransactionId: transactionId,
+      idempotencyKey: deliveryKey(transactionId, status),
       success,
       ignored: rawBody.event !== 'pay' || (!success && status !== 'FAILURE'),
       failureCode: success ? undefined : stringOr(data.transactionResponseCode, 'GATEWAY_DECLINED'),
@@ -170,7 +174,8 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
         rawBody,
         event: {
           gatewayReference: merchantReference,
-          gatewayTransactionId: deliveryKey(payment.transactionId, 'SUCCESS'),
+          gatewayTransactionId: payment.transactionId,
+          idempotencyKey: deliveryKey(payment.transactionId, 'SUCCESS'),
           success: true,
           amountCents,
           currency,
@@ -185,7 +190,8 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
         rawBody,
         event: {
           gatewayReference: merchantReference,
-          gatewayTransactionId: deliveryKey(payment?.transactionId ?? merchantReference, 'FAILURE'),
+          gatewayTransactionId: payment?.transactionId ?? merchantReference,
+          idempotencyKey: deliveryKey(payment?.transactionId ?? merchantReference, 'FAILURE'),
           success: false,
           failureCode: stringOr(payment?.transactionResponseCode, order.status),
         },
@@ -195,22 +201,47 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
     return { status: 'PENDING', rawBody };
   }
 
-  /** `gatewayReference` is our attempt UUID; Kashier refunds by its own order id, so that is looked up first. */
-  async refund(gatewayReference: string, amount: string): Promise<{ gatewayRefundReference?: string }> {
+  /**
+   * `gatewayReference` is our attempt UUID; Kashier refunds by its own order id, so the order is looked up first.
+   *
+   * Kashier documents no idempotency key, so that lookup is also what makes a
+   * repeat safe: a refund or void already on the order (an earlier call that
+   * timed out, or Ops using the dashboard) is reported as done, never sent again.
+   * A PENDING refund can still fail, so it is an error until a later run finds it finished.
+   */
+  async refund(gatewayReference: string, amount: string, gatewayTransactionId?: string): Promise<{ gatewayRefundReference?: string }> {
     const order = await this.findOrder(gatewayReference);
     const payment = order && findPay(order, 'SUCCESS');
-    if (!order?.orderId || !payment?.transactionId) {
-      throw new ExternalProviderError('Kashier', 502, new Error('No refundable Kashier order for this reference'));
+    if (!order?.orderId || !payment) {
+      throw refundError('No refundable Kashier order for this reference');
     }
 
+    const returns = (order.transactions ?? []).filter((transaction) => RETURN_OPERATIONS.has(transaction.operation?.toLowerCase() ?? ''));
+    const done = returns.filter((transaction) => transaction.status === 'SUCCESS');
+    if (done.length > 0) {
+      // Only whole payments are refunded here, so a smaller one was made by hand and needs a person to finish it.
+      const amounts = done.map((transaction) => toCents(transaction.amount));
+      const isPartial = amounts.every((cents) => cents !== undefined) && amounts.reduce<number>((sum, cents) => sum + (cents ?? 0), 0) < (toCents(amount) ?? 0);
+      if (isPartial) {
+        throw refundError('The Kashier order is already partly refunded');
+      }
+      return { gatewayRefundReference: done[0].transactionId };
+    }
+    if (returns.some((transaction) => transaction.status === 'PENDING')) {
+      throw refundError('The Kashier refund is still pending');
+    }
+
+    const targetTransactionId = gatewayTransactionId ?? payment.transactionId;
     const response = await this.request<{ status?: string; transactionId?: string; response?: { status?: string; transactionId?: string } }>(
       'PUT',
       `${this.host(FEP_HOST)}/v3/orders/${encodeURIComponent(order.orderId)}`,
-      { apiOperation: 'REFUND', transaction: { amount: Number(amount), targetTransactionId: payment.transactionId } },
+      // Without a target Kashier refunds the order's pay transaction.
+      { apiOperation: 'REFUND', transaction: { amount: Number(amount), ...(targetTransactionId ? { targetTransactionId } : {}) } },
     );
     const status = response.response?.status ?? response.status;
-    if (status !== 'SUCCESS' && status !== 'PENDING') {
-      throw new ExternalProviderError('Kashier', 502, new Error(`Refund ended as ${status ?? 'an unknown status'}`));
+    // Documented as SUCCESS; the sandbox has been reported to answer REFUNDED.
+    if (status !== 'SUCCESS' && status !== 'REFUNDED') {
+      throw refundError(`Refund ended as ${status ?? 'an unknown status'}`);
     }
     return { gatewayRefundReference: response.response?.transactionId ?? response.transactionId };
   }
@@ -306,6 +337,10 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
  */
 function deliveryKey(transactionId: string, status: string): string {
   return `kashier:${transactionId}:${status}`;
+}
+
+function refundError(message: string): ExternalProviderError {
+  return new ExternalProviderError('Kashier', 502, new Error(message));
 }
 
 function findPay(order: KashierOrder, status: 'SUCCESS' | 'FAILURE'): KashierTransaction | undefined {

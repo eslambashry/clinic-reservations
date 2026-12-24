@@ -1,82 +1,47 @@
+import { Prisma } from '@prisma/client';
 import { HandleLatePaymentAfterExpiryUseCase } from './handle-late-payment-after-expiry.use-case';
 
-function buildTx() {
-  return {} as any;
-}
-
 describe('HandleLatePaymentAfterExpiryUseCase', () => {
-  const input = { paymentIntentId: 'intent-1', gatewayReference: 'attempt-1' };
-  const intent = {
-    id: 'intent-1',
-    version: 1,
-    status: 'CREATED',
-    method: 'CARD',
-    payer_user_id: 'patient-1',
-    currency: 'EGP',
-    amount: { toString: () => '12.00' },
-  };
+  const tx = {} as any;
+  const input = { paymentIntentId: 'intent-1', paidAttempt: { id: 'attempt-1', gatewayTransactionId: '999' } };
+  const intent = { id: 'intent-1', version: 1, method: 'CARD', payer_user_id: 'patient-1', currency: 'EGP', amount: new Prisma.Decimal('12') };
 
-  function setup() {
-    const tx = buildTx();
-    const paymentIntents = { findById: jest.fn(), markCaptured: jest.fn(), markRefunded: jest.fn() };
-    const paymentAttempts = { findLatestByPaymentIntentId: jest.fn() };
-    const refunds = { create: jest.fn() };
+  function setup(status: string, captured = true) {
+    const paymentIntents = { findById: jest.fn().mockResolvedValue({ ...intent, status }), markCapturedLate: jest.fn().mockResolvedValue(captured) };
+    const paymentAttempts = { markSucceeded: jest.fn() };
+    const requestRefund = { execute: jest.fn().mockResolvedValue({ refundAmount: '12.00' }) };
     const outbox = { emit: jest.fn() };
-    const gateway = { refund: jest.fn() };
-    const fawryGateway = { refund: jest.fn() };
-    const wallets = { getOrCreate: jest.fn().mockResolvedValue({ id: 'wallet-1' }), credit: jest.fn().mockResolvedValue({ balance: { toFixed: () => '12.00' } }) };
-    const walletTransactions = { create: jest.fn() };
-    const useCase = new HandleLatePaymentAfterExpiryUseCase(
-      paymentIntents as any,
-      paymentAttempts as any,
-      refunds as any,
-      outbox as any,
-      gateway as any,
-      fawryGateway as any,
-      wallets as any,
-      walletTransactions as any,
-    );
-    return { tx, paymentIntents, paymentAttempts, refunds, outbox, gateway, fawryGateway, wallets, walletTransactions, useCase };
+    const useCase = new HandleLatePaymentAfterExpiryUseCase(paymentIntents as any, paymentAttempts as any, requestRefund as any, outbox as any);
+    return { paymentIntents, paymentAttempts, requestRefund, outbox, useCase };
   }
 
-  it('captures the late payment then credits it to the patient wallet (no gateway refund) and records a COMPLETED refund', async () => {
-    const { tx, paymentIntents, refunds, outbox, gateway, fawryGateway, wallets, walletTransactions, useCase } = setup();
-    paymentIntents.findById.mockResolvedValueOnce(intent).mockResolvedValueOnce({ ...intent, version: 2, status: 'CAPTURED' });
-    paymentIntents.markCaptured.mockResolvedValue(true);
+  it.each(['CREATED', 'CANCELLED'])('records the money, requests a refund and tells the patient when the intent is %s', async (status) => {
+    const { paymentIntents, paymentAttempts, requestRefund, outbox, useCase } = setup(status);
 
     await useCase.execute(tx, input);
 
-    expect(paymentIntents.markCaptured).toHaveBeenCalledWith(tx, 'intent-1', 1);
-    expect(wallets.getOrCreate).toHaveBeenCalledWith(tx, 'patient-1', 'EGP');
-    expect(wallets.credit).toHaveBeenCalledWith(tx, 'wallet-1', '12.00');
-    expect(walletTransactions.create).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({ walletId: 'wallet-1', type: 'REFUND', status: 'COMPLETED', amount: '12.00', paymentIntentId: 'intent-1' }),
-    );
-    expect(gateway.refund).not.toHaveBeenCalled();
-    expect(fawryGateway.refund).not.toHaveBeenCalled();
-    expect(paymentIntents.markRefunded).toHaveBeenCalledWith(tx, 'intent-1', 2, 'REFUNDED');
-    expect(refunds.create).toHaveBeenCalledWith(tx, expect.objectContaining({ status: 'COMPLETED', reason: 'HOLD_EXPIRED_BEFORE_PAYMENT_CONFIRMED' }));
-    expect(outbox.emit).toHaveBeenCalledWith(tx, 'PaymentAutoRefunded', expect.objectContaining({ requiresManualFollowUp: false }));
+    expect(paymentIntents.markCapturedLate).toHaveBeenCalledWith(tx, 'intent-1', 1);
+    expect(paymentAttempts.markSucceeded).toHaveBeenCalledWith(tx, 'attempt-1', '999');
+    expect(requestRefund.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', reason: 'HOLD_EXPIRED_BEFORE_PAYMENT_CONFIRMED' });
+    expect(outbox.emit).toHaveBeenCalledWith(tx, 'PaymentAutoRefunded', expect.objectContaining({ payerUserId: 'patient-1', amount: '12.00' }));
   });
 
-  it('is a no-op for an intent that is no longer CREATED (already handled by an earlier delivery of the same late webhook)', async () => {
-    const { tx, paymentIntents, wallets, useCase } = setup();
-    paymentIntents.findById.mockResolvedValue({ ...intent, status: 'CAPTURED' });
+  it.each(['CAPTURED', 'REFUNDED'])('does nothing for a repeated delivery on a %s intent', async (status) => {
+    const { paymentIntents, requestRefund, useCase } = setup(status);
 
     await useCase.execute(tx, input);
 
-    expect(paymentIntents.markCaptured).not.toHaveBeenCalled();
-    expect(wallets.credit).not.toHaveBeenCalled();
+    expect(paymentIntents.markCapturedLate).not.toHaveBeenCalled();
+    expect(requestRefund.execute).not.toHaveBeenCalled();
   });
 
-  it('does not credit the wallet when markCaptured loses a race', async () => {
-    const { tx, paymentIntents, wallets, useCase } = setup();
-    paymentIntents.findById.mockResolvedValue(intent);
-    paymentIntents.markCaptured.mockResolvedValue(false);
+  it('requests nothing when it loses the race to capture', async () => {
+    const { paymentAttempts, requestRefund, outbox, useCase } = setup('CANCELLED', false);
 
     await useCase.execute(tx, input);
 
-    expect(wallets.credit).not.toHaveBeenCalled();
+    expect(paymentAttempts.markSucceeded).not.toHaveBeenCalled();
+    expect(requestRefund.execute).not.toHaveBeenCalled();
+    expect(outbox.emit).not.toHaveBeenCalled();
   });
 });

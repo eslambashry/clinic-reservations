@@ -173,7 +173,8 @@ describe('KashierPaymentGatewayAdapter', () => {
     it('reads a successful payment, converting major units to cents', () => {
       expect(parse('pay', { amount: 11179.51 })).toEqual({
         gatewayReference: '1653481557813',
-        gatewayTransactionId: 'kashier:TX-249893963:SUCCESS',
+        gatewayTransactionId: 'TX-249893963',
+        idempotencyKey: 'kashier:TX-249893963:SUCCESS',
         success: true,
         ignored: false,
         failureCode: undefined,
@@ -196,7 +197,7 @@ describe('KashierPaymentGatewayAdapter', () => {
     });
 
     it('gives PENDING and SUCCESS of one transaction different idempotency keys', () => {
-      expect(parse('pay', { status: 'PENDING' }).gatewayTransactionId).not.toBe(parse('pay').gatewayTransactionId);
+      expect(parse('pay', { status: 'PENDING' }).idempotencyKey).not.toBe(parse('pay').idempotencyKey);
     });
 
     it.each([{ merchantOrderId: undefined }, { transactionId: undefined }])('rejects a payload without its ids (%j)', (data) => {
@@ -224,7 +225,8 @@ describe('KashierPaymentGatewayAdapter', () => {
       expect(fetchMock.mock.calls[0][0]).toBe(`https://test-api.kashier.io/v3/payment/orders?search=${ATTEMPT_ID}`);
       expect(result).toMatchObject({ status: 'PAID', event: { gatewayReference: ATTEMPT_ID, success: true, amountCents: 1250, currency: 'EGP' } });
       const webhook = adapter.parseWebhookEvent({ event: 'pay', data: { ...DOCS_DATA, transactionId: 'TX-1' } });
-      expect(result.event?.gatewayTransactionId).toBe(webhook.gatewayTransactionId);
+      expect(result.event?.idempotencyKey).toBe(webhook.idempotencyKey);
+      expect(result.event?.gatewayTransactionId).toBe('TX-1');
     });
 
     it('ignores partial matches: the search endpoint is not an exact lookup', async () => {
@@ -236,7 +238,7 @@ describe('KashierPaymentGatewayAdapter', () => {
       respond({ data: [{ ...paid, status, transactions: [{ operation: 'pay', status: 'FAILURE', transactionId: 'TX-9', transactionResponseCode: '51' }] }] });
       await expect(buildAdapter().queryTransaction(ATTEMPT_ID)).resolves.toMatchObject({
         status: 'FAILED',
-        event: { success: false, failureCode: '51', gatewayTransactionId: 'kashier:TX-9:FAILURE' },
+        event: { success: false, failureCode: '51', gatewayTransactionId: 'TX-9', idempotencyKey: 'kashier:TX-9:FAILURE' },
       });
     });
 
@@ -270,9 +272,49 @@ describe('KashierPaymentGatewayAdapter', () => {
       expect(JSON.parse(init.body)).toEqual({ apiOperation: 'REFUND', transaction: { amount: 12, targetTransactionId: 'TX-1' } });
     });
 
-    it('throws when Kashier answers 200 with a FAILURE status', async () => {
+    it('targets the recorded transaction, and lets Kashier pick it when none is known', async () => {
       respond({ data: [order] });
-      respond({ status: 'FAILURE' });
+      respond({ response: { status: 'REFUNDED' } });
+      await buildAdapter().refund(ATTEMPT_ID, '12.00', 'TX-RECORDED');
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).transaction).toEqual({ amount: 12, targetTransactionId: 'TX-RECORDED' });
+
+      fetchMock.mockReset();
+      respond({ data: [{ ...order, transactions: [{ operation: 'pay', status: 'SUCCESS' }] }] });
+      respond({ response: { status: 'SUCCESS' } });
+      await buildAdapter().refund(ATTEMPT_ID, '12.00');
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).transaction).toEqual({ amount: 12 });
+    });
+
+    const withReturn = (transaction: object) => ({ data: [{ ...order, transactions: [...order.transactions, transaction] }] });
+
+    it.each([
+      ['refund', 12],
+      ['refund', undefined],
+      ['void', '12.00'],
+    ])('never refunds twice: an earlier %s of %s counts as done', async (operation, amount) => {
+      respond(withReturn({ operation, status: 'SUCCESS', transactionId: 'TX-R', amount }));
+      await expect(buildAdapter().refund(ATTEMPT_ID, '12.00', 'TX-1')).resolves.toEqual({ gatewayRefundReference: 'TX-R' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['still pending', { operation: 'refund', status: 'PENDING', amount: 12 }],
+      ['only partial', { operation: 'partial_refund', status: 'SUCCESS', amount: 5 }],
+    ])('neither completes nor resends when an earlier refund is %s', async (_name, transaction) => {
+      respond(withReturn(transaction));
+      await expect(buildAdapter().refund(ATTEMPT_ID, '12.00')).rejects.toMatchObject({ code: 'GATEWAY_UNAVAILABLE' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('tries again after an earlier refund failed', async () => {
+      respond(withReturn({ operation: 'refund', status: 'FAILURE', amount: 12 }));
+      respond({ response: { status: 'SUCCESS', transactionId: 'TX-R2' } });
+      await expect(buildAdapter().refund(ATTEMPT_ID, '12.00')).resolves.toEqual({ gatewayRefundReference: 'TX-R2' });
+    });
+
+    it.each(['FAILURE', 'PENDING'])('throws when Kashier answers 200 with a %s status', async (status) => {
+      respond({ data: [order] });
+      respond({ response: { status }, status: 'SUCCESS' });
       await expect(buildAdapter().refund(ATTEMPT_ID, '12.00')).rejects.toMatchObject({ code: 'GATEWAY_UNAVAILABLE' });
     });
 

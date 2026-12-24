@@ -97,8 +97,10 @@ export interface ParsedWebhookEvent {
    * `gateway_reference`). See `FindPaymentByGatewayReferenceUseCase`.
    */
   gatewayReference: string;
-  /** The gateway's own transaction id (Paymob's `obj.id`) — stable across a retried delivery of the same event, used as `webhook_events.idempotency_key` (distinct from `gatewayReference`, which identifies the attempt, not the delivery). */
+  /** The gateway's own transaction id (Paymob's `obj.id`) — stable across a retried delivery of the same event (distinct from `gatewayReference`, which identifies the attempt, not the delivery). Saved on the paid attempt, and what a refund targets. */
   gatewayTransactionId: string;
+  /** `webhook_events.idempotency_key`; defaults to `gatewayTransactionId`. Kashier sets its own because it reuses one transaction id while a payment changes status. */
+  idempotencyKey?: string;
   success: boolean;
   /** A verified delivery that says nothing about whether the attempt was paid (a refund, or a payment still pending): acknowledged, never recorded or acted on. */
   ignored?: boolean;
@@ -134,9 +136,18 @@ export interface PaymentGatewayPort {
   verifyWebhookSignature(rawBody: Record<string, unknown>, hmac: string | undefined): boolean;
   parseWebhookEvent(rawBody: Record<string, unknown>): ParsedWebhookEvent;
 
-  /** File 12 Part 50.6 — used only for the late-webhook-after-expiry auto-refund path; amount is in the intent's own currency, decimal string. */
   /** Transaction inquiry by our merchant reference (the attempt UUID); returns NOT_FOUND rather than throwing when the gateway has no transaction. */
   queryTransaction(merchantReference: string): Promise<GatewayTransactionInquiry>;
 
-  refund(gatewayReference: string, amount: string): Promise<{ gatewayRefundReference?: string }>;
+  /**
+   * Gives a captured payment back to the method that paid it (File 12 Part 59).
+   * `gatewayReference` is our merchant reference (the attempt UUID);
+   * `gatewayTransactionId` is the gateway's own id when we recorded it.
+   * `amount` is a decimal string in the intent's currency.
+   *
+   * Must be safe to repeat: the worker calls it again after a timeout or a
+   * crash, so an implementation has to check whether the money already went
+   * back before asking for it, and resolve only once the gateway accepted.
+   */
+  refund(gatewayReference: string, amount: string, gatewayTransactionId?: string): Promise<{ gatewayRefundReference?: string }>;
 }

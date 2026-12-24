@@ -41,6 +41,18 @@ export const PAYMENT_CONSTANTS = {
   WITHDRAWAL_MIN_FEE_MULTIPLIER: 1,
 } as const;
 
+/** File 12 Part 59: sending refunds back to the card / e-wallet that paid. */
+export const REFUND_CONSTANTS = {
+  BATCH_SIZE: 20,
+  /** A refund claimed this long ago without a result is tried again (the gateway is asked first whether it already went through). */
+  STALE_PROCESSING_MINUTES: 10,
+  /** Delay after the first failure; doubles each time up to the maximum. Retries never stop. */
+  RETRY_BASE_MINUTES: 5,
+  RETRY_MAX_MINUTES: 24 * 60,
+  /** From this attempt on, a failure is logged as an error for Ops. */
+  ALERT_AFTER_ATTEMPTS: 5,
+} as const;
+
 /**
  * File 11 Part 20 requires retry-with-backoff before an outbox event is
  * parked FAILED, but doesn't specify the count/interval — these are

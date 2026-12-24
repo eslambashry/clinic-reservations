@@ -209,8 +209,11 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     channels: ['PUSH'],
     extractUserId: (p) => p.payerUserId,
     render: (p) => ({
-      title: 'تمت إضافة مبلغ إلى محفظتك',
-      body: `تمت إضافة ${p.refundAmount} إلى رصيد محفظتك.`,
+      title: 'تم رد رسوم الخدمة',
+      body:
+        p.destination === 'ORIGINAL_METHOD'
+          ? `تم رد ${money(p.refundAmount, p.currency)} إلى وسيلة الدفع التي استخدمتها. قد يستغرق ظهور المبلغ عدة أيام عمل.`
+          : `تم رد ${money(p.refundAmount, p.currency)}. يمكنك متابعة المبلغ من صفحة المدفوعات.`,
       data: { paymentIntentId: p.paymentIntentId },
     }),
   },
@@ -219,8 +222,8 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     channels: ['PUSH'],
     extractUserId: (p) => p.payerUserId,
     render: (p) => ({
-      title: 'تم استرداد دفعتك',
-      body: 'وصلت دفعتك بعد انتهاء مهلة الحجز، فتمت إضافة المبلغ بالكامل إلى رصيد محفظتك تلقائيًا.',
+      title: 'لم يكتمل الحجز وسنرد المبلغ',
+      body: 'وصلت دفعتك بعد انتهاء مهلة الحجز، فلم يتأكد الموعد. سنرد المبلغ بالكامل إلى وسيلة الدفع نفسها، وسنبلغك عند تنفيذ ذلك.',
       data: { paymentIntentId: p.paymentIntentId },
     }),
   },
@@ -230,7 +233,7 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     extractUserId: (p) => p.userId,
     render: (p) => ({
       title: 'تم تنفيذ طلب السحب',
-      body: `تم تحويل ${p.amount} إلى حسابك. يمكنك الاطلاع على إثبات التحويل من المحفظة.`,
+      body: `تم تحويل ${p.amount} إلى حسابك. يمكنك الاطلاع على إثبات التحويل من صفحة المدفوعات.`,
       data: { withdrawalId: p.withdrawalId },
     }),
   },
@@ -240,7 +243,7 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     extractUserId: (p) => p.userId,
     render: (p) => ({
       title: 'تم رفض طلب السحب',
-      body: `تم رفض طلب سحب ${p.amount} وإعادة المبلغ إلى محفظتك. السبب: ${p.reason}`,
+      body: `تم رفض طلب سحب ${p.amount} ولا يزال المبلغ مستحقًا لك. السبب: ${p.reason}`,
       data: { withdrawalId: p.withdrawalId },
     }),
   },
@@ -396,6 +399,16 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
         data: { doctorRequestId: p.doctorRequestId, doctorName, clinicName, specialty: p.specialty ?? null },
       };
     },
+  },
+  NewWithdrawalRequestForAdmin: {
+    tier: 'TRANSACTIONAL',
+    channels: ['PUSH'],
+    extractUserId: (p) => p.adminUserId,
+    render: (p) => ({
+      title: 'طلب سحب جديد',
+      body: `طلب مريض تحويل ${money(p.amount, p.currency)}. راجع الطلب وحوّل المبلغ من لوحة التحكم.`,
+      data: { withdrawalId: p.withdrawalId },
+    }),
   },
   DoctorRequestStatusChanged: {
     tier: 'TRANSACTIONAL',

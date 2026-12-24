@@ -81,7 +81,7 @@ describe('Doctor Dashboard (e2e)', () => {
       .post(`/v1/appointments/${held.body.data.holdId}/confirm`)
       .set('Authorization', `Bearer ${patientToken}`)
       .set('Idempotency-Key', randomUUID())
-      .send({ paymentMethod: 'PAY_AT_CLINIC' })
+      .send({ paymentMethod: 'INTERNAL_WALLET' })
       .expect(200);
 
     return { appointmentId: confirmed.body.data.appointmentId, slotId: slot.id };
@@ -95,6 +95,10 @@ describe('Doctor Dashboard (e2e)', () => {
 
     prisma = app.get(PrismaService);
     jwt = app.get(JwtService);
+
+    if (!(await prisma.policyConfig.findFirst({ where: { policy_type: 'SERVICE_FEE', region_code: 'EG' } }))) {
+      await prisma.policyConfig.create({ data: { region_code: 'EG', policy_type: 'SERVICE_FEE', value: { amount: '15.00' } } });
+    }
 
     await prisma.specialty.create({ data: { code: specialtyCode, name_ar: 'تخصص' } });
 
@@ -151,6 +155,8 @@ describe('Doctor Dashboard (e2e)', () => {
     const patientUser = await prisma.user.create({ data: { phone: `+2012${numericSuffix}3`, first_name: 'Mona', last_name: 'Hassan' } });
     patientUserId = patientUser.id;
     createdUserIds.push(patientUserId);
+    // Confirming debits the service fee from the patient's balance.
+    await prisma.wallet.create({ data: { user_id: patientUserId, currency: 'EGP', balance: '1000.00' } });
     const adminUser = await prisma.user.create({ data: { phone: `+2012${numericSuffix}4`, first_name: 'Ops', last_name: 'Admin' } });
     createdUserIds.push(adminUser.id);
 
@@ -183,6 +189,7 @@ describe('Doctor Dashboard (e2e)', () => {
       where: { doctor_clinic_affiliation_id: { in: affiliationIds } },
       data: { payment_intent_id: null, rescheduled_from_appointment_id: null },
     });
+    await prisma.wallet.deleteMany({ where: { user_id: { in: createdUserIds } } });
     await prisma.refund.deleteMany({ where: { payment_intent_id: { in: paymentIntentIds } } });
     await prisma.paymentSplit.deleteMany({ where: { payment_intent_id: { in: paymentIntentIds } } });
     await prisma.providerLedgerEntry.deleteMany({ where: { related_payment_intent_id: { in: paymentIntentIds } } });
@@ -832,13 +839,14 @@ describe('Doctor Dashboard (e2e)', () => {
 
       const user = await prisma.user.create({ data: { phone: '+2013' + numericSuffix + '8', first_name: 'Second', last_name: 'Patient' } });
       createdUserIds.push(user.id);
+      await prisma.wallet.create({ data: { user_id: user.id, currency: 'EGP', balance: '100.00' } });
       const membership = await prisma.roleMembership.create({ data: { user_id: user.id, role_code: 'PATIENT', context_type: 'PATIENT' } });
       const token = jwt.sign({ sub: user.id, roleMembershipId: membership.id, roleCode: 'PATIENT', contextType: 'PATIENT', permissions: [] });
       const hold = await request(server()).post('/v1/appointments/hold')
         .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', randomUUID())
         .send({ doctorClinicAffiliationId: affiliationAId, slotId: booked.slotId, patientId: user.id }).expect(201);
       const confirm = () => request(server()).post('/v1/appointments/' + hold.body.data.holdId + '/confirm')
-        .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', randomUUID()).send({ paymentMethod: 'PAY_AT_CLINIC' });
+        .set('Authorization', 'Bearer ' + token).set('Idempotency-Key', randomUUID()).send({ paymentMethod: 'INTERNAL_WALLET' });
       const attempts = await Promise.all([confirm(), confirm()]);
       expect(attempts.filter((attempt) => attempt.status === 200)).toHaveLength(1);
       const winner = attempts.find((attempt) => attempt.status === 200)!;

@@ -123,7 +123,7 @@ export class ProcessPaymentWebhookUseCase {
         provider,
         eventType: 'TRANSACTION',
         payload: rawBody as unknown as Prisma.InputJsonValue,
-        idempotencyKey: event.gatewayTransactionId,
+        idempotencyKey: event.idempotencyKey ?? event.gatewayTransactionId,
         signatureVerified: true,
       });
       if (!isFirstDelivery) {
@@ -176,8 +176,17 @@ export class ProcessPaymentWebhookUseCase {
         return { handled: true };
       }
 
+      const paidAttempt = { id: payment.paymentAttemptId, gatewayTransactionId: event.gatewayTransactionId };
+
+      if (payment.intentStatus === 'CANCELLED') {
+        // The hold-expiry sweep already cancelled this intent, but the money
+        // was collected: it has to go back (File 12 Part 59).
+        await this.handleLatePayment.execute(tx, { paymentIntentId: payment.paymentIntentId, paidAttempt });
+        return { handled: true };
+      }
+
       if (payment.intentStatus !== 'CREATED') {
-        // Already captured/cancelled by an earlier event for this same
+        // Already captured by an earlier event for this same
         // intent — nothing further to do (covers a duplicate success
         // delivery that arrives with a different `gatewayTransactionId`,
         // e.g. a gateway-side resend under a new delivery id).
@@ -194,7 +203,7 @@ export class ProcessPaymentWebhookUseCase {
         // capture-then-auto-refund instead.
         await this.handleLatePayment.execute(tx, {
           paymentIntentId: payment.paymentIntentId,
-          gatewayReference: event.gatewayReference,
+          paidAttempt,
         });
         return { handled: true };
       }
@@ -207,7 +216,7 @@ export class ProcessPaymentWebhookUseCase {
           // this conditional update — same late-payment handling.
           await this.handleLatePayment.execute(tx, {
             paymentIntentId: payment.paymentIntentId,
-            gatewayReference: event.gatewayReference,
+            paidAttempt,
           });
           return { handled: true };
         }
@@ -227,6 +236,7 @@ export class ProcessPaymentWebhookUseCase {
       // const billing = await this.affiliationBilling.execute(tx, slot.doctor_clinic_affiliation_id);
       await this.captureOnlinePayment.execute(tx, {
         paymentIntentId: payment.paymentIntentId,
+        paidAttempt,
       });
 
       const appointment = await this.appointments.create(tx, {

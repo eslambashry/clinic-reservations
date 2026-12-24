@@ -2290,9 +2290,19 @@ deadline. The patient pays on Kashier's hosted page.
   signed redirect query, which the payer can see, could be replayed as a webhook.
 - `event` is the operation, not the outcome. Only `pay` with `SUCCESS` or
   `FAILURE` is acted on; refunds, voids and `PENDING` are acknowledged and ignored.
-- The idempotency key is `kashier:<transactionId>:<status>`.
+- The idempotency key is `kashier:<transactionId>:<status>` (`ParsedWebhookEvent.idempotencyKey`). The plain transaction id is what is saved on
+  the attempt, shown to admins and refunded.
 - Amounts are in major units and converted to cents before the usual check
   against the intent.
+
+**Refunds (2026-12-24, with Part 59).** `ProcessPendingRefundsUseCase` sends each refund to the gateway stamped
+on the paid attempt, whichever gateway is active. `PUT /v3/orders/{orderId}` on the `fep` host, Kashier's own order id.
+- Kashier documents no idempotency key, so `refund()` reads the order first. An earlier successful refund or void
+  counts as done and is never repeated; a partial one needs a person.
+- `PENDING` is not success, because it can still end in `FAILURE`. The row stays open and the next run reads the order again.
+- `REFUNDED` is accepted as well as the documented `SUCCESS`: a third-party integration reports the sandbox answers that.
+- Kashier pays refunds from the available balance, not the pending one, so early refunds can be refused until money settles.
+- `GET /v1/finance/refunds` returns `gateway` (`paymob`, `kashier` or `fawry`), so Ops know which dashboard to use.
 
 **Return page.** `GET /v1/payments/kashier/return` redirects to
 `/v1/payments/paymob/return?success=true|false`. App builds already released
@@ -2310,12 +2320,15 @@ set `KASHIER_MODE` explicitly.
 2. Give the secret key "Payment sessions: Write" and "Transactions: Read" (the
    latter for the order lookup reconciliation uses), plus "Transactions: Write"
    for refunds.
-3. Check that a webhook and the order lookup report the same transaction id, and
-   try `refund()`, which no live path calls yet. If the ids differ, the intent's
-   own status still prevents a double credit.
-4. Kashier rejects calls from an address that isn't on the key's IP allow-list,
-   and accepts only exact public IPv4 addresses. The API and the worker need a
-   fixed outbound IP; Cloud Run doesn't have one by default.
+3. Check that a webhook and the order lookup report the same transaction id. The
+   published lookup example shows neither `transactionId` nor `amount` on a
+   transaction; without them reconciliation reports an error instead of a payment.
+4. Refund one card and one wallet payment, then run the same refund again and
+   check that Kashier shows only one. Wallet refunds aren't documented separately.
+5. IP allow-list: the dashboard says a key with no addresses accepts calls from
+   anywhere, while the docs say to add at least one. An allow-list takes only exact
+   public IPv4 addresses, so using one needs a fixed outbound IP, which Cloud Run
+   doesn't have by default.
 
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 
@@ -2338,3 +2351,32 @@ Product decision (user, 2026-11-16): patients rate doctors after a visit; rating
 - **Aggregates:** `doctors.rating_avg`/`rating_count` are recomputed from PUBLISHED reviews in the same transaction as the review write or visibility change, under a `FOR UPDATE` lock on the doctor row, through provider-directory's exported `RecomputeDoctorRatingUseCase` (reviews never writes `doctors` directly). The write does not bump `doctors.version`, so it never conflicts with an Admin edit.
 - **Migration** `20261116120000_doctor_reviews` assumes `reviews` is empty (no writer existed); it fails loudly otherwise. It also adds `CHECK (rating BETWEEN 1 AND 5)`.
 - **Endpoints:** `POST /v1/reviews`, `GET /v1/reviews/by-appointment/{id}`, `GET /v1/doctors/{id}/reviews` (public), `GET /v1/doctors/me/reviews`, Admin `GET /v1/reviews` and `PATCH /v1/reviews/{id}/visibility`. Notification: outbox `DoctorReviewed` → INFORMATIONAL push to the doctor.
+
+## Part 59 — 2026-12-23 addendum — Service-fee refunds to the original method; patient wallet retired
+
+Product decision (user, 2026-12-23): the app has no patient wallet. The patient's page shows only service-fee payments and refunds. This replaces the "never refunded" rule of 2026-11-22 and Part 57's "late payment credits the wallet".
+
+**Refund rule.**
+
+| Case | Refund |
+|---|---|
+| Paid, but the hold had expired so no appointment exists | Whole service fee |
+| The doctor side cancels a confirmed appointment | Whole service fee |
+| The patient cancels | None |
+
+The canceller's authorization scope decides, not the `reason` sent in the request.
+
+**Destination.** The card or e-wallet that paid, through the gateway's refund API. No new code credits `wallets`. Appointments already paid with `INTERNAL_WALLET` are the exception: they return to that balance, which is where the money came from.
+
+**Mechanics.**
+- The refund request is written in the same transaction as the cancellation or the webhook. The gateway call happens later in the worker, so a slow or failing gateway never blocks either one.
+- `refunds` has `attempts`, `next_attempt_at`, `last_error`, `gateway_refund_reference` and `completed_at`. `payment_attempts.gateway_transaction_id` stores the paid transaction. Migration `20261223120000_service_fee_gateway_refunds` is additive.
+- At most one refund per intent: the intent row is locked, and an open refund is reused.
+- Refunds written as `PROCESSING` before this change have `attempts = 0` and are left alone. They are not sent to the gateway.
+- A late success on an intent the sweep had already `CANCELLED` is now refunded. It was silently ignored before.
+
+**Wallet.** Endpoints and tables stay so that installed builds keep working and owed money can be paid out. A withdrawal of the whole balance is accepted below the minimum, because patients can no longer top up and account deletion requires a zero balance.
+
+**Admin visibility (2026-12-23, later the same day).** A new withdrawal request notifies every admin (`NewWithdrawalRequestForAdmin`, no payout account in the event). `GET /v1/finance/refunds` (ADMIN) lists the refunds a gateway keeps refusing. No refund is ever `FAILED`, because retries do not stop, so the list selects `attempts > 0` on open rows; `PROCESSING` rows with `attempts = 0` stay out. There is no retry or mark-as-refunded action: Ops refunds on the Paymob dashboard and the next run completes the row. The Fawry adapter does not check for an earlier refund; that must be added before `FAWRY` is enabled.
+
+**Before go-live.** Run one card refund and one mobile-wallet refund in Paymob test mode and check the response fields the adapter reads. Neither was possible from the development machine.

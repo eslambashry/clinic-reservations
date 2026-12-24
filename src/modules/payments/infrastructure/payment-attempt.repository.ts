@@ -31,6 +31,15 @@ export class PaymentAttemptRepository {
     return db.paymentAttempt.findUnique({ where: { fawry_merchant_ref_num: fawryMerchantRefNum } });
   }
 
+  listByPaymentIntentId(db: Prisma.TransactionClient, paymentIntentId: string): Promise<PaymentAttempt[]> {
+    return db.paymentAttempt.findMany({ where: { payment_intent_id: paymentIntentId }, orderBy: { created_at: 'desc' } });
+  }
+
+  /** Records which attempt collected the money and under what gateway transaction, so a refund can target it. */
+  async markSucceeded(db: Prisma.TransactionClient, id: string, gatewayTransactionId: string): Promise<void> {
+    await db.paymentAttempt.update({ where: { id }, data: { status: 'SUCCEEDED', gateway_transaction_id: gatewayTransactionId } });
+  }
+
   /**
    * Used to resolve a Fawry-specific `referenceNumber` back out of
    * `PaymentAttempt.metadata` (stored there at charge time by

@@ -37,6 +37,7 @@ model PaymentIntent {
   /// atomically convert (or must NOT convert, if the hold already expired).
   appointment_hold        AppointmentHold?
 
+  @@index([payer_user_id, created_at])
   @@map("payment_intents")
 }
 
@@ -44,6 +45,9 @@ model PaymentAttempt {
   id                String               @id @default(uuid()) @db.Uuid
   payment_intent_id String               @db.Uuid
   gateway_reference String?
+  /// The gateway's own transaction id, recorded when this attempt is captured
+  /// (File 12 Part 59). Paymob refunds are keyed by it.
+  gateway_transaction_id String?
   /// File 12 Part 55: the numeric `merchantRefNum` sent to Fawry (its API
   /// documents an Integer, so our UUID `id` is never sent). Assigned by a DB
   /// sequence at insert time — unique and race-free without app-side
@@ -150,11 +154,20 @@ model Refund {
   amount            Decimal       @db.Decimal(10, 2)
   reason            String?
   status            RefundStatus  @default(REQUESTED)
+  /// File 12 Part 59: gateway refunds are sent by the worker. Zero for rows
+  /// written before that, and for refunds credited to the in-app balance.
+  attempts          Int           @default(0)
+  next_attempt_at   DateTime?     @db.Timestamptz(6)
+  last_error        String?
+  gateway_refund_reference String?
+  completed_at      DateTime?     @db.Timestamptz(6)
   created_at        DateTime      @default(now()) @db.Timestamptz(6)
   updated_at        DateTime      @updatedAt @db.Timestamptz(6)
   version           Int           @default(1)
   payment_intent    PaymentIntent @relation(fields: [payment_intent_id], references: [id], onDelete: Cascade)
 
+  @@index([status, next_attempt_at])
+  @@index([payment_intent_id])
   @@map("refunds")
 }
 

@@ -182,12 +182,13 @@ describe('PharmacyBranchRepository', () => {
 describe('PharmacyStaffAssignmentRepository', () => {
   const repo = new PharmacyStaffAssignmentRepository();
 
-  it('acquireProvisioningLock runs the advisory lock query', async () => {
+  it('acquireProvisioningLock locks the pharmacy row', async () => {
     const db = { $queryRaw: jest.fn().mockResolvedValue([{ lock: '' }]) };
     await expect(repo.acquireProvisioningLock(db as never, 'p1')).resolves.toBeUndefined();
     expect(db.$queryRaw).toHaveBeenCalledTimes(1);
     const sql = db.$queryRaw.mock.calls[0][0];
-    expect(sql.values).toEqual(['pharmacy-staff:p1']);
+    expect(sql.sql).toMatch(/FROM pharmacies WHERE id = .* FOR UPDATE/);
+    expect(sql.values).toEqual(['p1']);
   });
 
   it('create upserts by role membership', async () => {

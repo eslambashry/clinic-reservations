@@ -21,6 +21,8 @@ describe('ProcessPaymentWebhookUseCase', () => {
     currency: 'EGP',
   };
 
+  const paidAttempt = { id: 'attempt-1', gatewayTransactionId: '999' };
+
   const walletTopUpPayment = {
     ...appointmentPayment,
     payableType: 'WALLET_TOPUP' as const,
@@ -41,7 +43,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
     };
     const kashier = {
       verifyWebhookSignature: jest.fn().mockReturnValue(true),
-      parseWebhookEvent: jest.fn().mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'kashier:TX-1:SUCCESS', success: true, amountCents: 20000, currency: 'EGP' }),
+      parseWebhookEvent: jest.fn().mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'TX-1', idempotencyKey: 'kashier:TX-1:SUCCESS', success: true, amountCents: 20000, currency: 'EGP' }),
     };
     const onlineGateways = { get: jest.fn((provider: string) => (provider === 'kashier' ? kashier : gateway)) };
     const fawryGateway = {
@@ -133,7 +135,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
     it('acknowledges a refund or pending delivery without recording it or failing the attempt', async () => {
       const { webhookEvents, kashier, markFailed, processWalletTopUp, useCase } = setup();
-      kashier.parseWebhookEvent.mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'kashier:TX-1:PENDING', success: false, ignored: true });
+      kashier.parseWebhookEvent.mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'TX-1', success: false, ignored: true });
       await expect(useCase.execute({ provider: 'kashier', rawBody, hmac })).resolves.toEqual({ handled: true });
       expect(webhookEvents.tryRecordFirstDelivery).not.toHaveBeenCalled();
       expect(markFailed.execute).not.toHaveBeenCalled();
@@ -297,7 +299,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
       expect(holds.markConverted).toHaveBeenCalledWith(tx, 'hold-1', 1, expect.any(Date));
       expect(slots.markBooked).toHaveBeenCalledWith(tx, 'slot-1');
-      expect(captureOnlinePayment.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1' });
+      expect(captureOnlinePayment.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', paidAttempt });
       expect(appointments.create).toHaveBeenCalledWith(tx, expect.objectContaining({ id: 'appointment-1', slotId: 'slot-1', patientId: 'patient-1' }));
       expect(audit.record).toHaveBeenCalled();
       expect(outbox.emit).toHaveBeenCalledWith(tx, 'AppointmentConfirmed', expect.objectContaining({ appointmentId: 'appointment-1' }));
@@ -321,9 +323,21 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
       const result = await useCase.execute({ provider: 'paymob', rawBody, hmac });
 
-      expect(handleLatePayment.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', gatewayReference: 'attempt-1' });
+      expect(handleLatePayment.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', paidAttempt });
       expect(appointments.create).not.toHaveBeenCalled();
       expect(result).toEqual({ handled: true });
+    });
+
+
+    it('gives the money back when the expiry sweep already cancelled the intent, and never confirms', async () => {
+      const { tx, findPayment, holds, handleLatePayment, appointments, useCase } = setup();
+      findPayment.execute.mockResolvedValue({ ...appointmentPayment, intentStatus: 'CANCELLED' });
+
+      await expect(useCase.execute({ provider: 'paymob', rawBody, hmac })).resolves.toEqual({ handled: true });
+
+      expect(handleLatePayment.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1', paidAttempt });
+      expect(holds.findByPaymentIntentId).not.toHaveBeenCalled();
+      expect(appointments.create).not.toHaveBeenCalled();
     });
 
     it('does NOT confirm and instead auto-refunds when the hold is found but its expires_at already passed', async () => {

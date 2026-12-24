@@ -18,6 +18,7 @@ import { PolicyConfigModule } from '../../../shared/kernel/policy-config/policy-
 import { PrismaModule } from '../../../shared/kernel/prisma/prisma.module';
 import { RedisModule } from '../../../shared/kernel/redis/redis.module';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { SmsModule } from '../../../shared/kernel/sms/sms.module';
 import { MediaStorageModule } from '../../../shared/kernel/storage/media-storage.module';
 import { PharmacyFulfillmentModule } from '../pharmacy-fulfillment.module';
 
@@ -83,6 +84,7 @@ describe('Pharmacy Fulfillment workflow (integration, real Postgres)', () => {
         RequestContextModule,
         RedisModule,
         MediaStorageModule,
+        SmsModule,
         // File 12 Part 51: `PharmacyFulfillmentModule` now transitively pulls
         // in `SchedulingAppointmentsModule` (via `PrescriptionsModule`, which
         // it already imported, now importing `SchedulingAppointmentsModule`
@@ -303,7 +305,7 @@ describe('Pharmacy Fulfillment workflow (integration, real Postgres)', () => {
       expect(acceptedBroadcasts).toHaveLength(1);
     }, 20000);
 
-    it('Race 2: the same branch double-taps decline on its own broadcast — exactly one wins, the other gets a conflict, no double side effect', async () => {
+    it('Race 2: the same branch double-taps decline on its own broadcast — exactly one wins, the other is refused, no double side effect', async () => {
       const orderId = await createBroadcastOrder([branchA1, branchB1]);
 
       const outcomes = await Promise.allSettled([
@@ -315,8 +317,12 @@ describe('Pharmacy Fulfillment workflow (integration, real Postgres)', () => {
       const rejected = outcomes.filter((o) => o.status === 'rejected') as PromiseRejectedResult[];
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      expect(rejected[0].reason).toBeInstanceOf(ConflictError);
-      expect(rejected[0].reason.code).toBe('BROADCAST_ALREADY_RESPONDED');
+      // The order row is locked first, so the second tap runs after the first
+      // one: the branch has already answered and no longer holds this order.
+      expect(rejected[0].reason).toBeInstanceOf(NotFoundError);
+      expect(
+        await prisma.auditLog.count({ where: { resource_id: orderId, action: 'pharmacy-fulfillment.pharmacy-order-broadcast.decline' } }),
+      ).toBe(1);
 
       const broadcastB = await prisma.pharmacyOrderBroadcast.findFirst({ where: { pharmacy_order_id: orderId, pharmacy_branch_id: branchB1 } });
       expect(broadcastB?.response).toBe('DECLINED');

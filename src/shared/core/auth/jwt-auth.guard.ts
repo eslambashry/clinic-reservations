@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/commo
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
+import { PrismaService } from '../../kernel/prisma/prisma.service';
 import { UnauthenticatedError } from '../errors/domain-errors';
 import { AccessTokenPayload } from './jwt-payload.interface';
 import { IS_OPTIONAL_AUTH_KEY } from './optional-auth.decorator';
@@ -23,6 +24,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     @Inject(JwtService) private readonly jwt: JwtService,
     @Inject(Reflector) private readonly reflector: Reflector,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -49,9 +51,9 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthenticatedError();
     }
 
+    let payload: AccessTokenPayload;
     try {
-      request.user = await this.jwt.verifyAsync<AccessTokenPayload>(token);
-      return true;
+      payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
     } catch (error) {
       if (isOptional) {
         return true;
@@ -61,6 +63,22 @@ export class JwtAuthGuard implements CanActivate {
       }
       throw new UnauthenticatedError('UNAUTHENTICATED', 'جلستك غير صالحة. سجّل الدخول مرة أخرى.');
     }
+
+    // Deletion revokes refresh tokens, but a signed access token keeps its
+    // original expiry. Verify the account still exists and is not deleted
+    // before attaching its claims; this applies to tokens issued pre-delete.
+    // Leave infrastructure errors outside JWT error mapping so an outage does
+    // not look like invalid credentials or force healthy sessions to log out.
+    const account = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { deleted_at: true },
+    });
+    if (!account || account.deleted_at) {
+      if (isOptional) return true;
+      throw new UnauthenticatedError();
+    }
+    request.user = payload;
+    return true;
   }
 
   private extractToken(request: Request): string | undefined {
