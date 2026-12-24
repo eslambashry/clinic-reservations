@@ -19,15 +19,17 @@ describe('InitiateOnlinePaymentUseCase', () => {
   };
   const intent = { id: 'intent-1', version: 1, status: 'CREATED', payable_id: 'appointment-1' };
 
-  function setup() {
+  function setup(active: 'paymob' | 'kashier' = 'paymob') {
     const tx = buildTx();
     const paymentIntents = { create: jest.fn(), findById: jest.fn() };
     // The DB assigns `fawry_merchant_ref_num` from a sequence on insert.
     const paymentAttempts = { create: jest.fn().mockResolvedValue({ fawry_merchant_ref_num: BigInt(4242) }), updateStatus: jest.fn() };
     const gateway = { initiateCardPayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
     const fawryGateway = { initiatePayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
-    const useCase = new InitiateOnlinePaymentUseCase(paymentIntents as any, paymentAttempts as any, gateway as any, fawryGateway as any);
-    return { tx, paymentIntents, paymentAttempts, gateway, fawryGateway, useCase };
+    const kashier = { initiateCardPayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
+    const gateways = { active, get: jest.fn((provider: string) => (provider === 'kashier' ? kashier : gateway)) };
+    const useCase = new InitiateOnlinePaymentUseCase(paymentIntents as any, paymentAttempts as any, gateways as any, fawryGateway as any);
+    return { tx, paymentIntents, paymentAttempts, gateway, kashier, gateways, fawryGateway, useCase };
   }
 
   it('creates a new CARD PaymentIntent + PaymentAttempt and returns the gateway iframe URL', async () => {
@@ -106,9 +108,36 @@ describe('InitiateOnlinePaymentUseCase', () => {
     expect(fawryGateway.initiateMobileWalletPayment).not.toHaveBeenCalled();
     expect(gateway.initiateCardPayment).not.toHaveBeenCalled();
     expect(result).toEqual({
-      metadata: { gatewayReference: 'attempt-w', redirectUrl: 'https://accept.paymob.com/wallet/w' },
+      metadata: { gateway: 'paymob', gatewayReference: 'attempt-w', redirectUrl: 'https://accept.paymob.com/wallet/w' },
       redirectUrl: 'https://accept.paymob.com/wallet/w',
     });
+  });
+
+  it('sends a payment to Kashier when it is active, stamps the attempt, and keeps the session secret out of the database (File 12 Part 58)', async () => {
+    const { tx, paymentIntents, paymentAttempts, gateway, kashier, useCase } = setup('kashier');
+    paymentIntents.create.mockResolvedValue(intent);
+    const redirectUrl = 'https://payments.kashier.io/sessions/s-1#kcs_test_secret';
+    kashier.initiateCardPayment.mockResolvedValue({ gatewayReference: 'attempt-k', gatewaySessionId: 's-1', redirectUrl });
+
+    const prepared = await useCase.prepare(tx, { ...baseInput, method: 'CARD' });
+    const result = await useCase.callGateway(prepared);
+
+    expect(paymentAttempts.create).toHaveBeenCalledWith(tx, expect.objectContaining({ metadata: { gateway: 'kashier' } }));
+    expect(gateway.initiateCardPayment).not.toHaveBeenCalled();
+    expect(result).toEqual({ metadata: { gateway: 'kashier', gatewayReference: 'attempt-k', gatewaySessionId: 's-1' }, redirectUrl });
+  });
+
+  it('stays with the gateway it was stamped with if the active one changes before the call', async () => {
+    const { tx, paymentIntents, gateway, kashier, gateways, useCase } = setup('kashier');
+    paymentIntents.create.mockResolvedValue(intent);
+    kashier.initiateCardPayment.mockResolvedValue({ gatewayReference: 'a', redirectUrl: 'https://payments.kashier.io/x' });
+
+    const prepared = await useCase.prepare(tx, { ...baseInput, method: 'CARD' });
+    gateways.active = 'paymob';
+    await useCase.callGateway(prepared);
+
+    expect(kashier.initiateCardPayment).toHaveBeenCalled();
+    expect(gateway.initiateCardPayment).not.toHaveBeenCalled();
   });
 
   it('marks the attempt FAILED (not the intent) when the gateway call throws — the intent stays retryable', async () => {

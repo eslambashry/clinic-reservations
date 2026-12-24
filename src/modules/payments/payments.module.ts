@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FinanceController } from './api/finance.controller';
+import { KashierReturnController } from './api/kashier-return.controller';
 import { PaymobReturnController } from './api/paymob-return.controller';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { ProviderPayoutsController } from './api/provider-payouts.controller';
@@ -20,7 +21,8 @@ import { ListProviderLedgerEntriesUseCase } from './application/list-provider-le
 import { ListWalletTransactionsUseCase } from './application/list-wallet-transactions.use-case';
 import { MarkOnlinePaymentFailedUseCase } from './application/mark-online-payment-failed.use-case';
 import { FAWRY_GATEWAY } from './application/ports/fawry-gateway.port';
-import { PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
+import { OnlinePaymentGateways } from './application/online-payment-gateways';
+import { KASHIER_GATEWAY, PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
 import { ProcessCancellationRefundUseCase } from './application/process-cancellation-refund.use-case';
 import { ProcessWalletTopUpUseCase } from './application/process-wallet-top-up.use-case';
 import { FindStalePendingOnlinePaymentsUseCase } from './application/find-stale-pending-online-payments.use-case';
@@ -32,6 +34,7 @@ import { ReturnWithdrawalToWalletUseCase } from './application/return-withdrawal
 import { WithdrawalRequestRepository } from './infrastructure/withdrawal-request.repository';
 import { RecordProviderPayoutUseCase } from './application/record-provider-payout.use-case';
 import { FawryPaymentGatewayAdapter } from './infrastructure/fawry-payment-gateway.adapter';
+import { KashierPaymentGatewayAdapter } from './infrastructure/kashier-payment-gateway.adapter';
 import { PaymentAttemptRepository } from './infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from './infrastructure/payment-intent.repository';
 import { PaymentSplitRepository } from './infrastructure/payment-split.repository';
@@ -75,12 +78,16 @@ import { AuditModule } from '../audit/audit.module';
  * handles `FAWRY` only. `PaymobReturnController` serves the static page
  * Paymob redirects the patient to after paying (never a confirmation).
  * Exported the same way `PAYMENT_GATEWAY` already was, for the same callers.
+ *
+ * File 12 Part 58: `KASHIER_GATEWAY` is a second `PaymentGatewayPort`. Both are
+ * always bound; `OnlinePaymentGateways` picks one for new attempts
+ * (`ONLINE_PAYMENT_PROVIDER`) and routes existing ones to their own.
  */
 @Module({
   imports: [AuditModule],
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // controllers: [WalletController, FinanceController, ProviderPayoutsController],
-  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController],
+  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController, KashierReturnController],
   providers: [
     PaymentIntentRepository,
     PaymentAttemptRepository,
@@ -90,6 +97,8 @@ import { AuditModule } from '../audit/audit.module';
     WalletRepository,
     WalletTransactionRepository,
     { provide: PAYMENT_GATEWAY, useClass: PaymobPaymentGatewayAdapter },
+    { provide: KASHIER_GATEWAY, useClass: KashierPaymentGatewayAdapter },
+    OnlinePaymentGateways,
     { provide: FAWRY_GATEWAY, useClass: FawryPaymentGatewayAdapter },
     CapturePayAtClinicPaymentUseCase,
     ProcessCancellationRefundUseCase,
@@ -117,6 +126,7 @@ import { AuditModule } from '../audit/audit.module';
     ReturnWithdrawalToWalletUseCase,
   ],
   exports: [
+    OnlinePaymentGateways,
     PAYMENT_GATEWAY,
     FAWRY_GATEWAY,
     CapturePayAtClinicPaymentUseCase,

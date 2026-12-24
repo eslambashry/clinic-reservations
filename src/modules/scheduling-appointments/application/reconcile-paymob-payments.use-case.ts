@@ -4,7 +4,7 @@ import {
   FindStalePendingOnlinePaymentsUseCase,
   StalePendingOnlinePayment,
 } from '../../payments/application/find-stale-pending-online-payments.use-case';
-import { PAYMENT_GATEWAY, PaymentGatewayPort } from '../../payments/application/ports/payment-gateway.port';
+import { OnlinePaymentGateways } from '../../payments/application/online-payment-gateways';
 import { ProcessPaymentWebhookUseCase } from './process-payment-webhook.use-case';
 
 export type ReconcileOutcome = 'PAID' | 'FAILED' | 'PENDING' | 'NOT_FOUND' | 'SKIPPED' | 'ERROR';
@@ -12,10 +12,10 @@ export type ReconcileOutcome = 'PAID' | 'FAILED' | 'PENDING' | 'NOT_FOUND' | 'SK
 const BATCH_SIZE = 50;
 
 /**
- * Safety net for lost/late Paymob webhooks: for online CARD/MOBILE_WALLET intents still `CREATED` for a few minutes,
- * asks Paymob (`queryTransaction`) what happened and feeds a PAID/FAILED answer through
+ * Safety net for lost/late Paymob and Kashier webhooks: for online CARD/MOBILE_WALLET intents still `CREATED` for a few minutes,
+ * asks the gateway the attempt was sent to (`queryTransaction`) what happened and feeds a PAID/FAILED answer through
  * `ProcessPaymentWebhookUseCase.processVerifiedEvent` - the SAME path as the webhook (amount/currency
- * check, `webhook_events` idempotency keyed by Paymob transaction id, hold/late-payment handling).
+ * check, `webhook_events` idempotency keyed by the gateway's transaction id, hold/late-payment handling).
  * Racing a real webhook is safe: whichever inserts the `webhook_events` row first wins; the other is a no-op.
  * Never throws per item - a gateway error leaves the intent untouched for the next run.
  */
@@ -25,7 +25,7 @@ export class ReconcilePaymobPaymentsUseCase {
 
   constructor(
     @Inject(FindStalePendingOnlinePaymentsUseCase) private readonly findStale: FindStalePendingOnlinePaymentsUseCase,
-    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGatewayPort,
+    @Inject(OnlinePaymentGateways) private readonly gateways: OnlinePaymentGateways,
     @Inject(ProcessPaymentWebhookUseCase) private readonly processWebhook: ProcessPaymentWebhookUseCase,
   ) {}
 
@@ -51,14 +51,15 @@ export class ReconcilePaymobPaymentsUseCase {
     if (!item.attempt || item.attempt.status !== 'INITIATED') {
       return 'SKIPPED';
     }
+    const { gateway } = item.attempt;
     try {
-      const inquiry = await this.gateway.queryTransaction(item.attempt.gatewayReference ?? item.attempt.id);
+      const inquiry = await this.gateways.get(gateway).queryTransaction(item.attempt.gatewayReference ?? item.attempt.id);
       if ((inquiry.status === 'PAID' || inquiry.status === 'FAILED') && inquiry.event) {
-        await this.processWebhook.processVerifiedEvent('paymob', inquiry.rawBody ?? {}, inquiry.event);
+        await this.processWebhook.processVerifiedEvent(gateway, inquiry.rawBody ?? {}, inquiry.event);
       }
       return inquiry.status;
     } catch (error) {
-      this.logger.warn({ err: error, paymentIntentId: item.paymentIntentId }, 'Paymob reconciliation failed for an intent; will retry next run');
+      this.logger.warn({ err: error, gateway, paymentIntentId: item.paymentIntentId }, 'Payment reconciliation failed for an intent; will retry next run');
       return 'ERROR';
     }
   }

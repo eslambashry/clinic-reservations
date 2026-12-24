@@ -26,7 +26,7 @@ export class InitiateOnlineAppointmentPaymentDto {
 
   @ApiPropertyOptional({
     type: AppointmentPaymentBillingDto,
-    description: 'Required for CARD. Optional for MOBILE_WALLET (Paymob gets placeholders when omitted).',
+    description: 'Required for CARD. Optional for MOBILE_WALLET (the gateway gets placeholders when omitted).',
   })
   @ValidateIf((dto: InitiateOnlineAppointmentPaymentDto) => dto.method === 'CARD' || dto.billingData !== undefined)
   @IsDefined()
@@ -46,7 +46,7 @@ export class InitiateOnlineAppointmentPaymentDto {
    * is never sent anywhere. Still accepted (the global pipe rejects unknown
    * fields) so older app versions don't start failing validation.
    */
-  @ApiPropertyOptional({ enum: WALLET_PROVIDERS, deprecated: true, description: 'Deprecated and ignored — Paymob picks the wallet from walletMobileNumber.' })
+  @ApiPropertyOptional({ enum: WALLET_PROVIDERS, deprecated: true, description: 'Deprecated and ignored — the gateway determines the wallet.' })
   @IsOptional()
   @IsIn(WALLET_PROVIDERS)
   walletProvider?: (typeof WALLET_PROVIDERS)[number];

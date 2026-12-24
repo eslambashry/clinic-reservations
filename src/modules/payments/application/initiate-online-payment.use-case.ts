@@ -3,7 +3,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PayableType, PaymentMethod, Prisma } from '@prisma/client';
 import { BusinessRuleError, DomainError } from '../../../shared/core/errors/domain-errors';
 import { FAWRY_GATEWAY, FawryGatewayPort } from './ports/fawry-gateway.port';
-import { PAYMENT_GATEWAY, PaymentCustomerInfo, PaymentGatewayPort } from './ports/payment-gateway.port';
+import { InitiatedCardPayment, PaymentCustomerInfo } from './ports/payment-gateway.port';
+import { OnlineGatewayProvider, OnlinePaymentGateways } from './online-payment-gateways';
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
 
@@ -46,6 +47,8 @@ export interface PreparedOnlinePayment {
   payableId: string;
   paymentAttemptId: string;
   method: OnlinePaymentMethod;
+  /** The gateway this attempt goes to, fixed here and stamped on the attempt. Unused for `FAWRY`. */
+  gatewayProvider: OnlineGatewayProvider;
   gatewayInput: {
     merchantReference: string;
     amount: string;
@@ -85,8 +88,9 @@ export interface CompletedOnlinePayment {
  * for the two-transaction pattern this implies.
  *
  * Routing (File 12 Part 57): `CARD` and `MOBILE_WALLET` →
- * `PaymentGatewayPort` (Paymob); `FAWRY` (PayAtFawry) → `FawryGatewayPort`.
- * Paymob gets the attempt's UUID as its merchant reference; Fawry gets the
+ * `PaymentGatewayPort` (Paymob or Kashier, see `OnlinePaymentGateways` —
+ * Part 58); `FAWRY` (PayAtFawry) → `FawryGatewayPort`. Paymob and Kashier
+ * get the attempt's UUID as their merchant reference; Fawry gets the
  * attempt's numeric `fawry_merchant_ref_num`, because Fawry documents
  * `merchantRefNum` as an Integer.
  */
@@ -95,7 +99,7 @@ export class InitiateOnlinePaymentUseCase {
   constructor(
     @Inject(PaymentIntentRepository) private readonly paymentIntents: PaymentIntentRepository,
     @Inject(PaymentAttemptRepository) private readonly paymentAttempts: PaymentAttemptRepository,
-    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGatewayPort,
+    @Inject(OnlinePaymentGateways) private readonly gateways: OnlinePaymentGateways,
     @Inject(FAWRY_GATEWAY) private readonly fawryGateway: FawryGatewayPort,
   ) {}
 
@@ -119,8 +123,15 @@ export class InitiateOnlinePaymentUseCase {
     // always be correlated back regardless of how/when the gateway assigns
     // its own transaction id. Paymob is sent this UUID; Fawry is sent the
     // DB-assigned numeric `fawry_merchant_ref_num` instead (File 12 Part 55).
-    const attempt = await this.paymentAttempts.create(tx, { id: attemptId, paymentIntentId: intent.id, gatewayReference: attemptId });
-    // Paymob (CARD, MOBILE_WALLET) gets the UUID; Fawry gets the numeric ref.
+    const gatewayProvider = this.gateways.active;
+    const attempt = await this.paymentAttempts.create(tx, {
+      id: attemptId,
+      paymentIntentId: intent.id,
+      gatewayReference: attemptId,
+      // Stamped before the gateway is called, so even an attempt whose follow-up write is lost can be reconciled with the right one.
+      metadata: input.method === 'FAWRY' ? undefined : { gateway: gatewayProvider },
+    });
+    // Paymob/Kashier (CARD, MOBILE_WALLET) get the UUID; Fawry gets the numeric ref.
     const merchantReference = input.method === 'FAWRY' ? attempt.fawry_merchant_ref_num.toString() : attemptId;
 
     return {
@@ -128,6 +139,7 @@ export class InitiateOnlinePaymentUseCase {
       paymentAttemptId: attemptId,
       payableId: intent.payable_id,
       method: input.method,
+      gatewayProvider,
       gatewayInput: {
         merchantReference,
         // On a retry the intent's already-stored amount is authoritative — a
@@ -148,11 +160,11 @@ export class InitiateOnlinePaymentUseCase {
    * either.
    */
   async callGateway(prepared: PreparedOnlinePayment): Promise<CompletedOnlinePayment> {
-    const { method, gatewayInput } = prepared;
+    const { method, gatewayInput, gatewayProvider } = prepared;
+    const gateway = this.gateways.get(gatewayProvider);
 
     if (method === 'CARD') {
-      const result = await this.gateway.initiateCardPayment(gatewayInput);
-      return { metadata: result as unknown as Prisma.InputJsonValue, redirectUrl: result.redirectUrl };
+      return hostedPagePayment(gatewayProvider, await gateway.initiateCardPayment(gatewayInput));
     }
 
     if (method === 'FAWRY') {
@@ -160,18 +172,18 @@ export class InitiateOnlinePaymentUseCase {
       return { metadata: result as unknown as Prisma.InputJsonValue, referenceCode: result.referenceCode };
     }
 
-    // MOBILE_WALLET: Paymob wallet (File 12 Part 57). The DTO already requires
-    // a valid number; this guard covers any other caller. The patient approves
-    // on Paymob's hosted page (`redirectUrl`), and the payment only counts once
-    // a verified Paymob webhook says it succeeded.
+    // MOBILE_WALLET (File 12 Parts 57/58). The DTO already requires a valid
+    // number; this guard covers any other caller. The patient approves on the
+    // gateway's hosted page (`redirectUrl`), and the payment only counts once
+    // a verified webhook says it succeeded.
     if (!gatewayInput.walletMobileNumber) {
       throw new DomainError(400, 'WALLET_INFO_REQUIRED', 'أدخل رقم الهاتف المرتبط بالمحفظة الإلكترونية.');
     }
-    const result = await this.gateway.initiateMobileWalletPayment({
+    const result = await gateway.initiateMobileWalletPayment({
       ...gatewayInput,
       walletMobileNumber: gatewayInput.walletMobileNumber,
     });
-    return { metadata: result as unknown as Prisma.InputJsonValue, redirectUrl: result.redirectUrl };
+    return hostedPagePayment(gatewayProvider, result);
   }
 
   async completeSuccess(tx: Prisma.TransactionClient, paymentAttemptId: string, metadata: Prisma.InputJsonValue): Promise<void> {
@@ -190,4 +202,14 @@ export class InitiateOnlinePaymentUseCase {
     }
     return intent;
   }
+}
+
+/** Keeps the gateway stamp when `completeSuccess` overwrites the metadata. Kashier's URL is left out of it: its fragment is the session's client secret. */
+function hostedPagePayment(gateway: OnlineGatewayProvider, result: InitiatedCardPayment): CompletedOnlinePayment {
+  const { redirectUrl, gatewayReference, gatewaySessionId } = result;
+  const metadata: Prisma.InputJsonObject =
+    gateway === 'kashier'
+      ? { gateway, gatewayReference, ...(gatewaySessionId ? { gatewaySessionId } : {}) }
+      : { gateway, gatewayReference, redirectUrl };
+  return { metadata, redirectUrl };
 }

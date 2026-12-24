@@ -2250,6 +2250,73 @@ is the URL to set as each integration's **Transaction response callback**.
   - Transaction processed callback = `https://<api-host>/v1/webhooks/payments/paymob`
   - Transaction response callback = `https://<api-host>/v1/payments/paymob/return`
 
+---
+
+## PART 58 — Kashier as a Second Online Gateway (2026-12-23)
+
+**Decision (user, 2026-12-23).** Add **Kashier**. It sits alongside Paymob for
+`CARD` and `MOBILE_WALLET` instead of replacing it: `ONLINE_PAYMENT_PROVIDER`
+picks the gateway for new payments and defaults to `paymob`, so nothing changes
+until it's set to `kashier`. The user chose Kashier for new payments once the
+checks at the end of this part pass; Paymob stays the default until then.
+`FAWRY` is unaffected.
+
+**Status.** Built from Kashier's published docs and covered by unit tests,
+including their signature example. **Not yet run against a Kashier account.**
+
+**Selection and routing.**
+- `KashierPaymentGatewayAdapter` is a second `PaymentGatewayPort`, bound to
+  `KASHIER_GATEWAY`. Both adapters are always bound. Callers go through
+  `OnlinePaymentGateways`, never the tokens directly.
+- Each attempt is stamped with its gateway (`PaymentAttempt.metadata.gateway`)
+  before the gateway is called. Reconciliation asks that gateway, not the
+  active one. An attempt with no stamp predates this part and is Paymob's.
+- Both webhooks stay open whichever gateway is active, so a switch doesn't
+  strand payments in progress. Keep both sets of credentials for at least a day
+  after switching.
+
+**Payment session.** One `POST /v3/payment/sessions` per attempt, with the
+attempt UUID as `order`, `maxFailureAttempts: 1`, and `expireAt` set to the hold's
+deadline. The patient pays on Kashier's hosted page.
+- `sessionUrl` goes to the client untouched. Its fragment is the session's
+  client secret, so it is never stored or logged.
+- For `MOBILE_WALLET` the patient types the wallet number again on Kashier's
+  page, because a session has no field for it.
+
+**Webhook.** `POST /v1/webhooks/payments/kashier`, signed in the
+`x-kashier-signature` header (HMAC-SHA256 with the Payment API Key).
+- The payload lists its own signed keys, so we also require that list to cover
+  every field we act on and to contain only plain key names. Otherwise the
+  signed redirect query, which the payer can see, could be replayed as a webhook.
+- `event` is the operation, not the outcome. Only `pay` with `SUCCESS` or
+  `FAILURE` is acted on; refunds, voids and `PENDING` are acknowledged and ignored.
+- The idempotency key is `kashier:<transactionId>:<status>`.
+- Amounts are in major units and converted to cents before the usual check
+  against the intent.
+
+**Return page.** `GET /v1/payments/kashier/return` redirects to
+`/v1/payments/paymob/return?success=true|false`. App builds already released
+close their WebView only on that path, so they work without an update. It is not
+a confirmation.
+
+**Config.** `KASHIER_MODE`, `KASHIER_MERCHANT_ID`, `KASHIER_API_KEY`,
+`KASHIER_SECRET_KEY`, `KASHIER_CALLBACK_BASE_URL`, on both the API and the worker.
+With `kashier` selected, a missing value stops the boot, and production must also
+set `KASHIER_MODE` explicitly.
+
+**Before switching it on.**
+1. Pay by card and by wallet in test mode, successfully and declined. Check that
+   one decline really ends the session (`maxFailureAttempts: 1`).
+2. Give the secret key "Payment sessions: Write" and "Transactions: Read" (the
+   latter for the order lookup reconciliation uses), plus "Transactions: Write"
+   for refunds.
+3. Check that a webhook and the order lookup report the same transaction id, and
+   try `refund()`, which no live path calls yet. If the ids differ, the intent's
+   own status still prevents a double credit.
+4. Kashier rejects calls from an address that isn't on the key's IP allow-list,
+   and accepts only exact public IPv4 addresses. The API and the worker need a
+   fixed outbound IP; Cloud Run doesn't have one by default.
+
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 
 This dated addendum supersedes historical open decisions or global-queue assumptions on these two boundaries. Canonical current evidence is `clinic-reservations/docs/V1_LAUNCH_READINESS.md`; earlier phase readiness scores and cloud counts remain dated history.

@@ -5,7 +5,7 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
     paymentIntentId: 'pi1',
     payableType: 'WALLET_TOPUP',
     createdAt: new Date(),
-    attempt: { id: 'att1', status: 'INITIATED', gatewayReference: 'att1' },
+    attempt: { id: 'att1', status: 'INITIATED', gatewayReference: 'att1', gateway: 'paymob' },
     ...over,
   });
   const event = { gatewayReference: 'att1', gatewayTransactionId: 't1', success: true, amountCents: 1000, currency: 'EGP' };
@@ -14,8 +14,9 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
     const findStale = { execute: jest.fn().mockResolvedValue(items) };
     const gateway = { queryTransaction: jest.fn().mockImplementation(() => (inquiry instanceof Error ? Promise.reject(inquiry) : Promise.resolve(inquiry))) };
     const processWebhook = { processVerifiedEvent: jest.fn().mockResolvedValue({ handled: true }) };
-    const uc = new ReconcilePaymobPaymentsUseCase(findStale as any, gateway as any, processWebhook as any);
-    return { findStale, gateway, processWebhook, uc };
+    const gateways = { get: jest.fn().mockReturnValue(gateway) };
+    const uc = new ReconcilePaymobPaymentsUseCase(findStale as any, gateways as any, processWebhook as any);
+    return { findStale, gateway, gateways, processWebhook, uc };
   }
 
   it('queries stale CARD intents and routes PAID through the webhook path', async () => {
@@ -25,6 +26,14 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
     expect(gateway.queryTransaction).toHaveBeenCalledWith('att1');
     expect(processWebhook.processVerifiedEvent).toHaveBeenCalledWith('paymob', { id: 't1' }, event);
     expect(result).toEqual({ checked: 1, paid: 1, failed: 0 });
+  });
+
+  it('asks Kashier about an attempt that was sent to Kashier (File 12 Part 58)', async () => {
+    const attempt = { id: 'att1', status: 'INITIATED', gatewayReference: 'att1', gateway: 'kashier' };
+    const { uc, gateways, processWebhook } = setup([item({ attempt })], { status: 'PAID', event, rawBody: { orderId: 'k' } });
+    await uc.execute();
+    expect(gateways.get).toHaveBeenCalledWith('kashier');
+    expect(processWebhook.processVerifiedEvent).toHaveBeenCalledWith('kashier', { orderId: 'k' }, event);
   });
 
   it('routes FAILED through the webhook path as a failure', async () => {

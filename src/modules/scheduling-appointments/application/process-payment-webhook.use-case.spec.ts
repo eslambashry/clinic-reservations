@@ -39,6 +39,11 @@ describe('ProcessPaymentWebhookUseCase', () => {
       verifyWebhookSignature: jest.fn().mockReturnValue(true),
       parseWebhookEvent: jest.fn().mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: '999', success: true, amountCents: 20000, currency: 'EGP' }),
     };
+    const kashier = {
+      verifyWebhookSignature: jest.fn().mockReturnValue(true),
+      parseWebhookEvent: jest.fn().mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'kashier:TX-1:SUCCESS', success: true, amountCents: 20000, currency: 'EGP' }),
+    };
+    const onlineGateways = { get: jest.fn((provider: string) => (provider === 'kashier' ? kashier : gateway)) };
     const fawryGateway = {
       verifyWebhookSignature: jest.fn().mockReturnValue(true),
       parseWebhookEvent: jest.fn().mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'fawry-999', success: true }),
@@ -58,7 +63,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
     const useCase = new ProcessPaymentWebhookUseCase(
       prisma as any,
       webhookEvents as any,
-      gateway as any,
+      onlineGateways as any,
       fawryGateway as any,
       findPayment as any,
       captureOnlinePayment as any,
@@ -77,6 +82,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
       tx,
       webhookEvents,
       gateway,
+      kashier,
       fawryGateway,
       findPayment,
       captureOnlinePayment,
@@ -101,6 +107,47 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
     expect(result).toEqual({ handled: false });
     expect(webhookEvents.tryRecordFirstDelivery).not.toHaveBeenCalled();
+  });
+
+  describe('Kashier (File 12 Part 58)', () => {
+    it("verifies with Kashier's adapter and records the delivery under its name", async () => {
+      const { tx, webhookEvents, gateway, kashier, findPayment, processWalletTopUp, useCase } = setup();
+      findPayment.execute.mockResolvedValue(walletTopUpPayment);
+
+      const result = await useCase.execute({ provider: 'kashier', rawBody, hmac: 'k-sig' });
+
+      expect(result).toEqual({ handled: true });
+      expect(kashier.verifyWebhookSignature).toHaveBeenCalledWith(rawBody, 'k-sig');
+      expect(gateway.verifyWebhookSignature).not.toHaveBeenCalled();
+      expect(webhookEvents.tryRecordFirstDelivery).toHaveBeenCalledWith(tx, expect.objectContaining({ provider: 'kashier', idempotencyKey: 'kashier:TX-1:SUCCESS' }));
+      expect(findPayment.execute).toHaveBeenCalledWith(tx, 'attempt-1', 'kashier');
+      expect(processWalletTopUp.execute).toHaveBeenCalledWith(tx, { paymentIntentId: 'intent-1' });
+    });
+
+    it('rejects a bad signature before touching the database', async () => {
+      const { webhookEvents, kashier, useCase } = setup();
+      kashier.verifyWebhookSignature.mockReturnValue(false);
+      await expect(useCase.execute({ provider: 'kashier', rawBody, hmac: undefined })).resolves.toEqual({ handled: false });
+      expect(webhookEvents.tryRecordFirstDelivery).not.toHaveBeenCalled();
+    });
+
+    it('acknowledges a refund or pending delivery without recording it or failing the attempt', async () => {
+      const { webhookEvents, kashier, markFailed, processWalletTopUp, useCase } = setup();
+      kashier.parseWebhookEvent.mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'kashier:TX-1:PENDING', success: false, ignored: true });
+      await expect(useCase.execute({ provider: 'kashier', rawBody, hmac })).resolves.toEqual({ handled: true });
+      expect(webhookEvents.tryRecordFirstDelivery).not.toHaveBeenCalled();
+      expect(markFailed.execute).not.toHaveBeenCalled();
+      expect(processWalletTopUp.execute).not.toHaveBeenCalled();
+    });
+
+    it('never credits a success whose amount differs from the intent', async () => {
+      const { kashier, findPayment, processWalletTopUp, useCase } = setup();
+      jest.spyOn((useCase as any).logger, 'error').mockImplementation();
+      findPayment.execute.mockResolvedValue(walletTopUpPayment);
+      kashier.parseWebhookEvent.mockReturnValue({ gatewayReference: 'attempt-1', gatewayTransactionId: 'k', success: true, amountCents: 200, currency: 'EGP' });
+      await expect(useCase.execute({ provider: 'kashier', rawBody, hmac })).resolves.toEqual({ handled: false });
+      expect(processWalletTopUp.execute).not.toHaveBeenCalled();
+    });
   });
 
   it('is a safe no-op for a duplicate delivery of an already-recorded webhook event', async () => {

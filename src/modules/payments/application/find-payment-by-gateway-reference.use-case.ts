@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PayableType, PaymentAttempt, PaymentIntentStatus, PaymentMethod, Prisma } from '@prisma/client';
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
+import { OnlineGatewayProvider } from './online-payment-gateways';
 
 export interface PaymentLookupResult {
   paymentAttemptId: string;
@@ -18,7 +19,7 @@ export interface PaymentLookupResult {
 }
 
 /** Which gateway sent the reference — they key attempts differently (File 12 Part 55). */
-export type GatewayProvider = 'paymob' | 'fawry';
+export type GatewayProvider = OnlineGatewayProvider | 'fawry';
 
 const NUMERIC_REFERENCE = /^\d{1,18}$/;
 
@@ -29,7 +30,7 @@ const NUMERIC_REFERENCE = /^\d{1,18}$/;
  * module only through its application-layer use-cases, never its
  * `infrastructure/`).
  *
- * File 12 Part 55: Paymob echoes the attempt's UUID `gateway_reference`;
+ * File 12 Part 55: Paymob and Kashier echo the attempt's UUID `gateway_reference`;
  * Fawry echoes the numeric `fawry_merchant_ref_num`. A non-numeric Fawry
  * reference can only be an attempt created before Part 55 (which sent the
  * UUID to Fawry), so it falls back to the legacy `gateway_reference` lookup

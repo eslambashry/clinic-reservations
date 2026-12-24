@@ -44,10 +44,10 @@ describe('FindPaymentByGatewayReferenceUseCase', () => {
     expect(paymentAttempts.findByFawryMerchantRefNum).not.toHaveBeenCalled();
   });
 
-  it('always uses gateway_reference for Paymob, even for an all-digit reference', async () => {
+  it.each(['paymob', 'kashier'] as const)('always uses gateway_reference for %s, even for an all-digit reference', async (provider) => {
     const { paymentAttempts, useCase } = setup();
 
-    await useCase.execute(tx, '4242', 'paymob');
+    await useCase.execute(tx, '4242', provider);
 
     expect(paymentAttempts.findByGatewayReference).toHaveBeenCalledWith(tx, '4242');
     expect(paymentAttempts.findByFawryMerchantRefNum).not.toHaveBeenCalled();

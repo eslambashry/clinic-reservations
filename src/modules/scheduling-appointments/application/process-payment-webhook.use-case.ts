@@ -2,11 +2,12 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../audit/application/audit.service';
 import { CaptureOnlinePaymentUseCase } from '../../payments/application/capture-online-payment.use-case';
-import { FindPaymentByGatewayReferenceUseCase } from '../../payments/application/find-payment-by-gateway-reference.use-case';
+import { FindPaymentByGatewayReferenceUseCase, GatewayProvider } from '../../payments/application/find-payment-by-gateway-reference.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from '../../payments/application/handle-late-payment-after-expiry.use-case';
 import { MarkOnlinePaymentFailedUseCase } from '../../payments/application/mark-online-payment-failed.use-case';
 import { FAWRY_GATEWAY, FawryGatewayPort } from '../../payments/application/ports/fawry-gateway.port';
-import { PAYMENT_GATEWAY, ParsedWebhookEvent, PaymentGatewayPort } from '../../payments/application/ports/payment-gateway.port';
+import { OnlinePaymentGateways } from '../../payments/application/online-payment-gateways';
+import { ParsedWebhookEvent, PaymentGatewayPort } from '../../payments/application/ports/payment-gateway.port';
 import { ProcessWalletTopUpUseCase } from '../../payments/application/process-wallet-top-up.use-case';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { computeRemainingBalance } from '../../payments/domain/payment-money.rules';
@@ -52,8 +53,8 @@ export interface ProcessPaymentWebhookResult {
  * back too, so a genuinely-failed delivery is correctly retryable by the
  * gateway rather than permanently swallowed.
  *
- * `provider` (the route's own `:provider` segment — `paymob` for CARD and
- * MOBILE_WALLET (File 12 Part 57), `fawry` for FAWRY) selects which gateway's
+ * `provider` (the route's own `:provider` segment — `paymob` or `kashier` for
+ * CARD and MOBILE_WALLET (File 12 Parts 57/58), `fawry` for FAWRY) selects which gateway's
  * `verifyWebhookSignature`/`parseWebhookEvent` runs (`resolveGateway`,
  * below), and tells `FindPaymentByGatewayReferenceUseCase` how to read the
  * reference: Paymob echoes the attempt's UUID, Fawry the numeric
@@ -69,7 +70,7 @@ export class ProcessPaymentWebhookUseCase {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(WebhookEventRepository) private readonly webhookEvents: WebhookEventRepository,
-    @Inject(PAYMENT_GATEWAY) private readonly paymobGateway: PaymentGatewayPort,
+    @Inject(OnlinePaymentGateways) private readonly onlineGateways: OnlinePaymentGateways,
     @Inject(FAWRY_GATEWAY) private readonly fawryGateway: FawryGatewayPort,
     @Inject(FindPaymentByGatewayReferenceUseCase) private readonly findPayment: FindPaymentByGatewayReferenceUseCase,
     @Inject(CaptureOnlinePaymentUseCase) private readonly captureOnlinePayment: CaptureOnlinePaymentUseCase,
@@ -101,7 +102,11 @@ export class ProcessPaymentWebhookUseCase {
     }
 
     const event = gateway.parseWebhookEvent(input.rawBody);
-    return this.processVerifiedEvent(input.provider, input.rawBody, event);
+    if (event.ignored) {
+      this.logger.log({ provider: input.provider, gatewayReference: event.gatewayReference }, 'Acknowledged a payment webhook that carries no payment outcome');
+      return { handled: true };
+    }
+    return this.processVerifiedEvent(input.provider as GatewayProvider, input.rawBody, event);
   }
 
   /**
@@ -111,7 +116,7 @@ export class ProcessPaymentWebhookUseCase {
    * webhook's) and hold/late-payment handling are identical - a late webhook for the same transaction
    * is then a no-op, and vice versa.
    */
-  async processVerifiedEvent(provider: string, rawBody: Record<string, unknown>, event: ParsedWebhookEvent): Promise<ProcessPaymentWebhookResult> {
+  async processVerifiedEvent(provider: GatewayProvider, rawBody: Record<string, unknown>, event: ParsedWebhookEvent): Promise<ProcessPaymentWebhookResult> {
 
     return this.prisma.$transaction(async (tx) => {
       const isFirstDelivery = await this.webhookEvents.tryRecordFirstDelivery(tx, {
@@ -128,7 +133,7 @@ export class ProcessPaymentWebhookUseCase {
         return { handled: true };
       }
 
-      const payment = await this.findPayment.execute(tx, event.gatewayReference, 'paymob');
+      const payment = await this.findPayment.execute(tx, event.gatewayReference, provider);
       if (!payment) {
         this.logger.warn({ gatewayReference: event.gatewayReference }, 'Payment webhook referenced an unknown attempt');
         return { handled: false };
@@ -254,8 +259,9 @@ export class ProcessPaymentWebhookUseCase {
   }
 
   private resolveGateway(provider: string): PaymentGatewayPort | FawryGatewayPort | null {
-    if (provider === 'paymob') {
-      return this.paymobGateway;
+    // Both stay reachable whatever ONLINE_PAYMENT_PROVIDER says: payments started before a switch still have to settle.
+    if (provider === 'paymob' || provider === 'kashier') {
+      return this.onlineGateways.get(provider);
     }
     // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
     // if (provider === 'fawry') {
