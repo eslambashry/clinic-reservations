@@ -2262,7 +2262,10 @@ checks at the end of this part pass; Paymob stays the default until then.
 `FAWRY` is unaffected.
 
 **Status.** Built from Kashier's published docs and covered by unit tests,
-including their signature example. **Not yet run against a Kashier account.**
+including their signature example. **Sandbox, 2026-12-24:** a 12.00 EGP test card
+payment was made, read back by the order lookup as `PAID` with its transaction id and
+amount, and refunded; repeating the refund sent nothing. The webhook, a declined card,
+a mobile wallet and a booking from the app have not been run yet.
 
 **Selection and routing.**
 - `KashierPaymentGatewayAdapter` is a second `PaymentGatewayPort`, bound to
@@ -2300,7 +2303,7 @@ on the paid attempt, whichever gateway is active. `PUT /v3/orders/{orderId}` on 
 - Kashier documents no idempotency key, so `refund()` reads the order first. An earlier successful refund or void
   counts as done and is never repeated; a partial one needs a person.
 - `PENDING` is not success, because it can still end in `FAILURE`. The row stays open and the next run reads the order again.
-- `REFUNDED` is accepted as well as the documented `SUCCESS`: a third-party integration reports the sandbox answers that.
+- A completed refund answers `response.status: REFUNDED` (seen in the sandbox), not the documented `SUCCESS`. Both are accepted.
 - Kashier pays refunds from the available balance, not the pending one, so early refunds can be refused until money settles.
 - `GET /v1/finance/refunds` returns `gateway` (`paymob`, `kashier` or `fawry`), so Ops know which dashboard to use.
 
@@ -2320,11 +2323,8 @@ set `KASHIER_MODE` explicitly.
 2. Give the secret key "Payment sessions: Write" and "Transactions: Read" (the
    latter for the order lookup reconciliation uses), plus "Transactions: Write"
    for refunds.
-3. Check that a webhook and the order lookup report the same transaction id. The
-   published lookup example shows neither `transactionId` nor `amount` on a
-   transaction; without them reconciliation reports an error instead of a payment.
-4. Refund one card and one wallet payment, then run the same refund again and
-   check that Kashier shows only one. Wallet refunds aren't documented separately.
+3. Check that a webhook and the order lookup report the same transaction id.
+4. Refund a wallet payment (card done 2026-12-24). Wallet refunds aren't documented separately.
 5. IP allow-list: the dashboard says a key with no addresses accepts calls from
    anywhere, while the docs say to add at least one. An allow-list takes only exact
    public IPv4 addresses, so using one needs a fixed outbound IP, which Cloud Run

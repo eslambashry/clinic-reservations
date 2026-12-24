@@ -263,7 +263,8 @@ describe('KashierPaymentGatewayAdapter', () => {
 
     it("refunds the pay transaction on Kashier's own order id", async () => {
       respond({ data: [order] });
-      respond({ response: { status: 'SUCCESS', transactionId: 'TX-R' } });
+      // As the sandbox answered on 2026-12-24.
+      respond({ status: 'SUCCESS', response: { status: 'REFUNDED', result: 'SUCCESS', operation: 'refund', transactionId: 'TX-R', amount: 12, totalRefundedAmount: 12 } });
 
       await expect(buildAdapter().refund(ATTEMPT_ID, '12.00')).resolves.toEqual({ gatewayRefundReference: 'TX-R' });
       const [url, init] = fetchMock.mock.calls[1];

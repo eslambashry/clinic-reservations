@@ -59,8 +59,8 @@ interface KashierTransaction {
 /**
  * File 12 Part 58: `PaymentGatewayPort` on Kashier **Payment Sessions**
  * (https://developers.kashier.io/docs/accept-payments/payment-sessions).
- * Written against the published docs on 2026-12-23; not yet run against a
- * real Kashier account.
+ * Card payment, order lookup and refund were run in Kashier's sandbox on
+ * 2026-12-24; the rest follows the published docs.
  *
  * - One session per `PaymentAttempt`, with the attempt UUID as Kashier's
  *   `order`. The card number, wallet PIN and OTP are entered only on Kashier's
@@ -239,7 +239,7 @@ export class KashierPaymentGatewayAdapter implements PaymentGatewayPort {
       { apiOperation: 'REFUND', transaction: { amount: Number(amount), ...(targetTransactionId ? { targetTransactionId } : {}) } },
     );
     const status = response.response?.status ?? response.status;
-    // Documented as SUCCESS; the sandbox has been reported to answer REFUNDED.
+    // Documented as SUCCESS; the sandbox answers REFUNDED here and SUCCESS on the outer object.
     if (status !== 'SUCCESS' && status !== 'REFUNDED') {
       throw refundError(`Refund ended as ${status ?? 'an unknown status'}`);
     }
