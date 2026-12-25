@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ExternalProviderError } from '../../../shared/core/errors/domain-errors';
+import { OnlinePaymentGateways } from './online-payment-gateways';
 import { ProcessPendingRefundsUseCase } from './process-pending-refunds.use-case';
 
 describe('ProcessPendingRefundsUseCase', () => {
@@ -21,12 +22,15 @@ describe('ProcessPendingRefundsUseCase', () => {
     const paymentIntents = { findById: jest.fn().mockResolvedValue(intent), markRefunded: jest.fn().mockResolvedValue(true) };
     const paymentAttempts = { listByPaymentIntentId: jest.fn().mockResolvedValue([attempt]) };
     const gateway = { refund: jest.fn().mockResolvedValue({ gatewayRefundReference: 'r-1' }), queryTransaction: jest.fn() };
+    const kashier = { refund: jest.fn().mockResolvedValue({ gatewayRefundReference: 'k-1' }), queryTransaction: jest.fn() };
+    // New payments go to Kashier here, so a refund that followed the active gateway would show up as a failure.
+    const gateways = new OnlinePaymentGateways(gateway as any, kashier as any, { get: () => ({ provider: 'kashier' }) } as any);
     const fawry = { refund: jest.fn().mockResolvedValue({}) };
     const outbox = { emit: jest.fn() };
     const useCase = new ProcessPendingRefundsUseCase(
-      prisma as any, refunds as any, paymentIntents as any, paymentAttempts as any, gateway as any, fawry as any, outbox as any,
+      prisma as any, refunds as any, paymentIntents as any, paymentAttempts as any, gateways, fawry as any, outbox as any,
     );
-    return { tx, prisma, refunds, paymentIntents, paymentAttempts, gateway, fawry, outbox, useCase };
+    return { tx, prisma, refunds, paymentIntents, paymentAttempts, gateway, kashier, fawry, outbox, useCase };
   }
 
   beforeEach(() => {
@@ -50,6 +54,33 @@ describe('ProcessPendingRefundsUseCase', () => {
       'RefundIssued',
       expect.objectContaining({ payerUserId: 'patient-1', refundAmount: '12.00', destination: 'ORIGINAL_METHOD' }),
     );
+  });
+
+  it('refunds a Kashier payment through Kashier only', async () => {
+    const { paymentAttempts, gateway, kashier, useCase } = setup();
+    paymentAttempts.listByPaymentIntentId.mockResolvedValue([{ ...attempt, gateway_transaction_id: 'TX-1', metadata: { gateway: 'kashier' } }]);
+
+    await expect(useCase.execute(now)).resolves.toEqual({ completed: 1, retrying: 0 });
+
+    expect(kashier.refund).toHaveBeenCalledWith('attempt-1', '12.00', 'TX-1');
+    expect(gateway.refund).not.toHaveBeenCalled();
+  });
+
+  it('asks each attempt\'s own gateway which one was paid', async () => {
+    const { paymentAttempts, gateway, kashier, useCase } = setup();
+    paymentAttempts.listByPaymentIntentId.mockResolvedValue([
+      { ...attempt, id: 'attempt-2', gateway_reference: 'attempt-2', gateway_transaction_id: null, metadata: { gateway: 'kashier' } },
+      { ...attempt, gateway_transaction_id: null },
+    ]);
+    kashier.queryTransaction.mockResolvedValue({ status: 'FAILED' });
+    gateway.queryTransaction.mockResolvedValue({ status: 'PAID' });
+
+    await useCase.execute(now);
+
+    expect(kashier.queryTransaction).toHaveBeenCalledWith('attempt-2');
+    expect(gateway.queryTransaction).toHaveBeenCalledTimes(1);
+    expect(gateway.refund).toHaveBeenCalledWith('attempt-1', '12.00', undefined);
+    expect(kashier.refund).not.toHaveBeenCalled();
   });
 
   it('looks for rows left PROCESSING longer than the stale window', async () => {

@@ -64,7 +64,9 @@ Part 57 the `MOBILE_WALLET` approval page) or Fawry reference (`FAWRY`, currentl
 disabled in the DTO), plus `appointmentId` for the client to poll
 (`GET /v1/appointments/{appointmentId}`: 404 until the webhook confirms).
 Paymob then redirects to `GET /v1/payments/paymob/return` (static page, never a
-confirmation; see `docs/MOBILE_PAYMOB_PAYMENTS.md`). The
+confirmation; see `docs/MOBILE_PAYMOB_PAYMENTS.md`). With
+`ONLINE_PAYMENT_PROVIDER=kashier` (File 12 Part 58) the `redirectUrl` is
+Kashier's page instead and the flow is the same. The
 patient-facing Fawry payload is `{ customer: { phone } }`; it does not
 accept first name, last name, or email. `MOBILE_WALLET` additionally
 requires `walletMobileNumber` (`01XXXXXXXXX`/`+201XXXXXXXXX`); the old
@@ -87,6 +89,10 @@ synchronous branch — `paymentMethod: 'INTERNAL_WALLET'` — alongside the
 unchanged `PAY_AT_CLINIC` one. This webhook controller is hosted here
 (not in `payments`) specifically to avoid a circular module import — see
 its own doc comment. See `payments/README.md` for the wallet/gateway side.
+
+### Hold payment status (2026-12-25, File 12 Part 60)
+
+`GET /v1/appointments/{holdId}/payments` is what a client polls after opening the gateway page: `PENDING`, `FAILED`, `EXPIRED`, `CONFIRMED`, `REFUND_PENDING` or `REFUNDED`. `POST …/payments/check` asks the gateway first. Prefer them to polling `GET /v1/appointments/{appointmentId}` for a 404.
 
 ### Provider visit-status timing — revised 2026-09-25
 

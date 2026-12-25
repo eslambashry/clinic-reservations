@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Public } from '../../../shared/core/auth/public.decorator';
 import { ProcessPaymentWebhookUseCase } from '../application/process-payment-webhook.use-case';
@@ -29,8 +29,10 @@ export class PaymentsWebhookController {
     @Param('provider') provider: string,
     @Body() body: Record<string, unknown>,
     @Query('hmac') hmac: string | undefined,
+    @Headers('x-kashier-signature') kashierSignature?: string,
   ): Promise<{ received: true }> {
-    await this.processWebhook.execute({ provider, rawBody: body, hmac });
+    // Paymob signs in a query param, Kashier in a header.
+    await this.processWebhook.execute({ provider, rawBody: body, hmac: provider === 'kashier' ? kashierSignature : hmac });
     return { received: true };
   }
 }

@@ -6,8 +6,9 @@ import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
 import { RefundRepository } from '../infrastructure/refund.repository';
+import { OnlinePaymentGateways } from './online-payment-gateways';
 import { FAWRY_GATEWAY, FawryGatewayPort, extractFawryReferenceCode } from './ports/fawry-gateway.port';
-import { PAYMENT_GATEWAY, PaymentGatewayPort } from './ports/payment-gateway.port';
+import { PaymentGatewayPort } from './ports/payment-gateway.port';
 
 export interface ProcessPendingRefundsResult {
   completed: number;
@@ -39,7 +40,7 @@ export class ProcessPendingRefundsUseCase {
     @Inject(RefundRepository) private readonly refunds: RefundRepository,
     @Inject(PaymentIntentRepository) private readonly paymentIntents: PaymentIntentRepository,
     @Inject(PaymentAttemptRepository) private readonly paymentAttempts: PaymentAttemptRepository,
-    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGatewayPort,
+    @Inject(OnlinePaymentGateways) private readonly gateways: OnlinePaymentGateways,
     @Inject(FAWRY_GATEWAY) private readonly fawryGateway: FawryGatewayPort,
     @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
@@ -86,8 +87,13 @@ export class ProcessPendingRefundsUseCase {
     }
 
     const paid = await this.findPaidAttempt(intent, attempts);
-    const result = await this.gateway.refund(paid.gateway_reference ?? paid.id, amount, paid.gateway_transaction_id ?? undefined);
+    const result = await this.gatewayFor(paid).refund(paid.gateway_reference ?? paid.id, amount, paid.gateway_transaction_id ?? undefined);
     return result.gatewayRefundReference;
+  }
+
+  /** The gateway that took this attempt's money, which may not be the one taking new payments (File 12 Part 58). */
+  private gatewayFor(attempt: PaymentAttempt): PaymentGatewayPort {
+    return this.gateways.get(this.gateways.forAttempt(attempt.metadata));
   }
 
   /** The attempt that collected the money. Payments captured before `gateway_transaction_id` existed are looked up at the gateway. */
@@ -97,7 +103,7 @@ export class ProcessPendingRefundsUseCase {
       return recorded;
     }
     for (const attempt of attempts) {
-      const inquiry = await this.gateway.queryTransaction(attempt.gateway_reference ?? attempt.id);
+      const inquiry = await this.gatewayFor(attempt).queryTransaction(attempt.gateway_reference ?? attempt.id);
       if (inquiry.status === 'PAID') {
         return attempt;
       }

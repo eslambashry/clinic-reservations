@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { OnlinePaymentGateways } from '../application/online-payment-gateways';
 import { ProcessPendingRefundsUseCase } from '../application/process-pending-refunds.use-case';
 import { RequestServiceFeeRefundUseCase } from '../application/request-service-fee-refund.use-case';
 import { PaymentAttemptRepository } from './payment-attempt.repository';
@@ -22,8 +23,9 @@ describe('Service-fee refund (integration)', () => {
   const refunds = new RefundRepository();
   const request = new RequestServiceFeeRefundUseCase(intents, refunds, { execute: jest.fn() } as never);
   const gateway = { refund: jest.fn(), queryTransaction: jest.fn() };
+  const gateways = new OnlinePaymentGateways(gateway as never, {} as never, new ConfigService());
   const worker = () =>
-    new ProcessPendingRefundsUseCase(prisma, refunds, intents, new PaymentAttemptRepository(), gateway as never, {} as never, new OutboxService());
+    new ProcessPendingRefundsUseCase(prisma, refunds, intents, new PaymentAttemptRepository(), gateways, {} as never, new OutboxService());
 
   let userId: string;
   let intentId: string;

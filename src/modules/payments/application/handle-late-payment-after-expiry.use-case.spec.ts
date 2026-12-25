@@ -35,10 +35,10 @@ describe('HandleLatePaymentAfterExpiryUseCase', () => {
     expect(requestRefund.execute).not.toHaveBeenCalled();
   });
 
-  it('requests nothing when it loses the race to capture', async () => {
+  it('rolls back when it loses the race to capture, so the money is not recorded as handled', async () => {
     const { paymentAttempts, requestRefund, outbox, useCase } = setup('CANCELLED', false);
 
-    await useCase.execute(tx, input);
+    await expect(useCase.execute(tx, input)).rejects.toMatchObject({ code: 'PAYMENT_INTENT_STATE_CHANGED' });
 
     expect(paymentAttempts.markSucceeded).not.toHaveBeenCalled();
     expect(requestRefund.execute).not.toHaveBeenCalled();

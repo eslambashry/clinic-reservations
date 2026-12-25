@@ -115,6 +115,41 @@ class EnvironmentVariables {
   PAYMOB_HMAC_SECRET?: string;
 
   /**
+   * File 12 Part 58: gateway for new `CARD`/`MOBILE_WALLET` payments.
+   * Unset/empty means `paymob`. Choosing `kashier` requires every `KASHIER_*`
+   * value at boot, like `SMS_PROVIDER=smsmisr`: a chosen gateway without
+   * credentials would otherwise only fail on the first patient's payment.
+   */
+  @IsIn(['', 'paymob', 'kashier'])
+  @IsOptional()
+  ONLINE_PAYMENT_PROVIDER?: '' | 'paymob' | 'kashier';
+
+  /** `test` (default) or `live`. Selects Kashier's hosts and must match the mode the keys were created in. */
+  @IsIn(['', 'test', 'live'])
+  @IsOptional()
+  KASHIER_MODE?: '' | 'test' | 'live';
+
+  /** `MID-…`, shown under the account name in the Kashier dashboard. */
+  @IsString()
+  @IsOptional()
+  KASHIER_MERCHANT_ID?: string;
+
+  /** Payment API Key — also the key that signs Kashier's webhooks. */
+  @IsString()
+  @IsOptional()
+  KASHIER_API_KEY?: string;
+
+  /** Secret Key (`ksk_test_…` / `ksk_live_…`) — server-to-server only. */
+  @IsString()
+  @IsOptional()
+  KASHIER_SECRET_KEY?: string;
+
+  /** Public HTTPS origin of this API, e.g. `https://api.example.com` — Kashier redirects the patient and posts webhooks here. */
+  @IsString()
+  @IsOptional()
+  KASHIER_CALLBACK_BASE_URL?: string;
+
+  /**
    * FawryPay direct integration (`FawryPaymentGatewayAdapter`) — optional,
    * same reasoning as `PAYMOB_*`: fails clearly at call time with
    * `PAYMENT_GATEWAY_NOT_CONFIGURED` rather than pretending to succeed.
@@ -204,6 +239,28 @@ function smsMisrConfigErrors(env: EnvironmentVariables): string[] {
   return required.filter((name) => !env[name]).map((name) => `${name} is required when SMS_PROVIDER=smsmisr`);
 }
 
+function kashierConfigErrors(env: EnvironmentVariables): string[] {
+  const required = ['KASHIER_MERCHANT_ID', 'KASHIER_API_KEY', 'KASHIER_SECRET_KEY', 'KASHIER_CALLBACK_BASE_URL'] as const;
+  const errors = required.filter((name) => !env[name]?.trim()).map((name) => `${name} is required when ONLINE_PAYMENT_PROVIDER=kashier`);
+  if (env.KASHIER_CALLBACK_BASE_URL?.trim() && !isHttpsOrigin(env.KASHIER_CALLBACK_BASE_URL)) {
+    errors.push('KASHIER_CALLBACK_BASE_URL must be an HTTPS origin without a path (Kashier cannot reach anything else)');
+  }
+  // Test mode books real appointments against test cards, so production has to ask for it by name.
+  if (env.NODE_ENV === NodeEnv.Production && !env.KASHIER_MODE) {
+    errors.push('KASHIER_MODE must be set explicitly (test or live) in production');
+  }
+  return errors;
+}
+
+function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
   const validated = plainToInstance(EnvironmentVariables, config, {
     enableImplicitConversion: true,
@@ -225,6 +282,12 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
   }
   if (validated.SMS_PROVIDER === 'beon' && !validated.BEON_OTP_TOKEN?.trim()) {
     throw new Error('Invalid environment configuration: BEON_OTP_TOKEN is required when SMS_PROVIDER=beon');
+  }
+  if (validated.ONLINE_PAYMENT_PROVIDER === 'kashier') {
+    const kashierErrors = kashierConfigErrors(validated);
+    if (kashierErrors.length > 0) {
+      throw new Error(`Invalid environment configuration:\n${kashierErrors.join('\n')}`);
+    }
   }
   if (validated.NODE_ENV === NodeEnv.Production) {
     const blockers: string[] = [];

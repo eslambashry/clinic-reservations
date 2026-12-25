@@ -9,7 +9,7 @@ const BATCH_SIZE = 100;
 
 /**
  * Abandoned top-ups: PENDING `WALLET_TOPUP` intents older than `STALE_TOPUP_HOURS`. Each is reconciled
- * with Paymob first; if Paymob reports it PAID the normal path credits it (it is then no longer
+ * with its gateway first; if that reports it PAID the normal path credits it (it is then no longer
  * `CREATED`, so expiry is a no-op). Otherwise (failed / not found / still pending at gateway) it is
  * expired (intent CANCELLED, wallet transaction FAILED), which also frees the daily top-up limit.
  * If the gateway cannot be queried (error), the row is left for the next run - never expired blind.

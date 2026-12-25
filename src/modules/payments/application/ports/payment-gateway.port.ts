@@ -1,4 +1,6 @@
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
+/** File 12 Part 58: Kashier, a second implementation of the same port. Pick between them through `OnlinePaymentGateways`. */
+export const KASHIER_GATEWAY = Symbol('KASHIER_GATEWAY');
 
 /**
  * File 12 Part 50 / DEC-001: the Paymob port — `CARD` and, since File 12
@@ -67,6 +69,8 @@ export interface InitiatePaymentInput {
 export interface InitiatedCardPayment {
   /** The gateway's own transaction id — stored as `PaymentAttempt.gateway_reference`, and how a later webhook is correlated back to this attempt. */
   gatewayReference: string;
+  /** Kashier's payment session id — support/troubleshooting only. */
+  gatewaySessionId?: string;
   /** Hosted iframe URL — the client embeds/redirects to this; card data never touches our backend. */
   redirectUrl: string;
 }
@@ -79,6 +83,7 @@ export interface InitiateMobileWalletPaymentInput extends InitiatePaymentInput {
 
 export interface InitiatedMobileWalletPayment {
   gatewayReference: string;
+  gatewaySessionId?: string;
   /** Paymob-hosted page where the patient approves the payment (the wallet PIN/OTP is entered there, never in our app). */
   redirectUrl: string;
 }
@@ -92,9 +97,13 @@ export interface ParsedWebhookEvent {
    * `gateway_reference`). See `FindPaymentByGatewayReferenceUseCase`.
    */
   gatewayReference: string;
-  /** The gateway's own transaction id (Paymob's `obj.id`) — stable across a retried delivery of the same event, used as `webhook_events.idempotency_key` (distinct from `gatewayReference`, which identifies the attempt, not the delivery). */
+  /** The gateway's own transaction id (Paymob's `obj.id`) — stable across a retried delivery of the same event (distinct from `gatewayReference`, which identifies the attempt, not the delivery). Saved on the paid attempt, and what a refund targets. */
   gatewayTransactionId: string;
+  /** `webhook_events.idempotency_key`; defaults to `gatewayTransactionId`. Kashier sets its own because it reuses one transaction id while a payment changes status. */
+  idempotencyKey?: string;
   success: boolean;
+  /** A verified delivery that says nothing about whether the attempt was paid (a refund, or a payment still pending): acknowledged, never recorded or acted on. */
+  ignored?: boolean;
   failureCode?: string;
   /** Amount the gateway says it collected, in minor units (Paymob `amount_cents`). Webhook handlers verify it against the intent before crediting anything. */
   amountCents?: number;
@@ -120,7 +129,8 @@ export interface PaymentGatewayPort {
   /**
    * File 11 Part 06 / this task's security requirements: never trust a
    * frontend-reported success flag — every capture is gated on this passing
-   * first. `hmac` is whatever the gateway sent (a query param for Paymob);
+   * first. `hmac` is whatever the gateway sent (a query param for Paymob, the
+   * `x-kashier-signature` header for Kashier);
    * `rawBody` is the untouched webhook payload.
    */
   verifyWebhookSignature(rawBody: Record<string, unknown>, hmac: string | undefined): boolean;

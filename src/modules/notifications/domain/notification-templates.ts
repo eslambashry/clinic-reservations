@@ -67,6 +67,18 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
       data: { appointmentId: p.appointmentId },
     }),
   },
+  // The clinic moved it, not the patient. A new event name on purpose: registering a handler for
+  // `AppointmentRescheduledByProvider` would re-queue every old skipped event (`OutboxWorker.registerHandler`).
+  AppointmentRescheduledForPatient: {
+    tier: 'TRANSACTIONAL',
+    channels: ['PUSH'],
+    extractUserId: (p) => p.patientId,
+    render: (p) => ({
+      title: 'تم تغيير موعدك',
+      body: 'غيّرت العيادة موعدك إلى وقت آخر. راجع الوقت الجديد داخل التطبيق.',
+      data: { appointmentId: p.appointmentId },
+    }),
+  },
   PrescriptionUploaded: {
     tier: 'INFORMATIONAL',
     channels: ['PUSH'],
@@ -318,6 +330,17 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     render: (p) => ({
       title: 'تم تغيير موعد',
       body: 'غيّر أحد المرضى موعده معك إلى وقت آخر.',
+      data: { appointmentId: p.appointmentId },
+    }),
+  },
+
+  AppointmentRescheduledByStaffForDoctor: {
+    tier: 'TRANSACTIONAL',
+    channels: ['PUSH'],
+    extractUserId: (p) => p.doctorUserId,
+    render: (p) => ({
+      title: 'تم تغيير موعد',
+      body: 'غيّر مساعد العيادة موعد أحد مرضاك إلى وقت آخر.',
       data: { appointmentId: p.appointmentId },
     }),
   },

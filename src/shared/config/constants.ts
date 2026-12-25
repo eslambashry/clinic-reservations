@@ -32,6 +32,8 @@ export const PAYMENT_CONSTANTS = {
   RECONCILE_AFTER_MINUTES: 5,
   /** Reconciliation ignores intents older than this (hours). */
   RECONCILE_MAX_AGE_HOURS: 48,
+  /** Closed (cancelled/captured) appointment payments younger than this (hours) are checked on every run; older ones once an hour. */
+  RECONCILE_CLOSED_RECENT_HOURS: 2,
   /** A PENDING wallet top-up older than this is abandoned: reconciled once more, then expired. */
   STALE_TOPUP_HOURS: 24,
   /** Wallet top-up limits (EGP). Minimum is the current SERVICE_FEE policy, not a constant. */
@@ -121,6 +123,15 @@ export const PHARMACY_CONSTANTS = {
   BROADCAST_FANOUT_COUNT: 5,
   BROADCAST_RADIUS_KM: 15,
 } as const;
+
+/**
+ * File 12 Part 60: proxies in front of the API that append to `X-Forwarded-For`.
+ * Cloud Run is one: it appends the real client address last, after anything the
+ * client sent itself. Without this `req.ip` is Cloud Run's own address, so every
+ * user shares one rate limit. Putting a load balancer in
+ * front of Cloud Run adds a hop: raise it then.
+ */
+export const TRUST_PROXY_HOPS = 1;
 
 /**
  * `DEC-B09` — explicitly delegated to engineering discretion. This is the

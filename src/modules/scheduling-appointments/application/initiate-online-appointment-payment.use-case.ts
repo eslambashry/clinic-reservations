@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { AuditService } from '../../audit/application/audit.service';
+import { GetOnlinePaymentStateUseCase } from '../../payments/application/get-online-payment-state.use-case';
 import {
   InitiateOnlinePaymentUseCase,
   OnlinePaymentMethod,
@@ -12,7 +13,7 @@ import {
 } from '../../payments/application/ports/payment-gateway.port';
 import { GetAffiliationBillingInfoUseCase } from '../../provider-directory/application/get-affiliation-billing-info.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
-import { DomainError, NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { ConflictError, DomainError, NotFoundError } from '../../../shared/core/errors/domain-errors';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { onlinePaymentHoldExpiresAt } from '../domain/appointment-lifecycle.rules';
@@ -21,6 +22,7 @@ import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.re
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { ResolveAppointmentPaymentAmountUseCase } from './resolve-appointment-payment-amount.use-case';
 import { ServiceFeeReader } from '../../../shared/kernel/policy-config/service-fee.reader';
+import { ReconcilePaymobPaymentsUseCase } from './reconcile-paymob-payments.use-case';
 
 export interface InitiateOnlineAppointmentPaymentInput {
   method: OnlinePaymentMethod;
@@ -87,6 +89,8 @@ export class InitiateOnlineAppointmentPaymentUseCase {
     // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
     // @Inject(ResolveAppointmentPaymentAmountUseCase) private readonly resolvePaymentAmount: ResolveAppointmentPaymentAmountUseCase,
     @Inject(ServiceFeeReader) private readonly serviceFeeReader: ServiceFeeReader,
+    @Inject(GetOnlinePaymentStateUseCase) private readonly paymentState: GetOnlinePaymentStateUseCase,
+    @Inject(ReconcilePaymobPaymentsUseCase) private readonly reconcile: ReconcilePaymobPaymentsUseCase,
   ) {}
 
   async execute(
@@ -94,6 +98,8 @@ export class InitiateOnlineAppointmentPaymentUseCase {
     input: InitiateOnlineAppointmentPaymentInput,
     actor: AccessTokenPayload,
   ): Promise<InitiateOnlineAppointmentPaymentResult> {
+    await this.assertNotAlreadyPaid(holdId, actor);
+
     // File 12 Part 51 follow-up: the gateway call (`callGateway` below) is a
     // live network round trip — Fawry alone is four sequential HTTP calls —
     // that can comfortably exceed Prisma's ~5s interactive-transaction
@@ -225,5 +231,31 @@ export class InitiateOnlineAppointmentPaymentUseCase {
         currency: prepared.gatewayInput.currency,
       };
     });
+  }
+
+  /**
+   * File 12 Part 60: a retry opens a second session at the gateway, so the
+   * earlier ones are checked first. A payment whose webhook is late or lost
+   * then confirms the booking here instead of being charged twice. If the
+   * gateway cannot answer, the retry goes on: reconciliation reports a second
+   * payment, and blocking would lose the booking.
+   */
+  private async assertNotAlreadyPaid(holdId: string, actor: AccessTokenPayload): Promise<void> {
+    const hold = await this.holds.findById(this.prisma, holdId);
+    if (!hold?.payment_intent_id || hold.patient_id !== actor.sub) {
+      return; // First payment, or not theirs: the transaction below decides.
+    }
+    const payment = await this.paymentState.execute(this.prisma, hold.payment_intent_id);
+    if (!payment) {
+      return;
+    }
+    const paid =
+      hold.status === 'CONVERTED' ||
+      (payment.unresolvedAttempts.length > 0 && (await this.reconcile.reconcileAttempts(payment.paymentIntentId, payment.unresolvedAttempts)) === 'PAID');
+    if (paid) {
+      throw new ConflictError('PAYMENT_ALREADY_RECEIVED', 'وصلت دفعتك لهذا الحجز بالفعل. راجع مواعيدك قبل الدفع مرة أخرى.', {
+        appointmentId: payment.payableId,
+      });
+    }
   }
 }

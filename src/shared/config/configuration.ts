@@ -41,6 +41,16 @@ export interface AppConfig {
     iframeId: string | null;
     hmacSecret: string | null;
   };
+  /** File 12 Part 58: which gateway takes NEW `CARD`/`MOBILE_WALLET` payments. Payments already started stay with their own. */
+  onlinePayments: { provider: 'paymob' | 'kashier' };
+  /** File 12 Part 58: `KashierPaymentGatewayAdapter`. `callbackBaseUrl` is this API's public origin, which Kashier redirects and posts webhooks to. */
+  kashier: {
+    mode: 'test' | 'live';
+    merchantId: string | null;
+    apiKey: string | null;
+    secretKey: string | null;
+    callbackBaseUrl: string | null;
+  };
   /**
    * FawryPay direct integration ("PayAtFawry" reference-number API) —
    * `merchantCode`/`secureKey` are optional the same way `paymob.*` is:
@@ -120,6 +130,15 @@ export default (): AppConfig => ({
     integrationIdWallet: process.env.PAYMOB_INTEGRATION_ID_WALLET ?? null,
     iframeId: process.env.PAYMOB_IFRAME_ID ?? null,
     hmacSecret: process.env.PAYMOB_HMAC_SECRET ?? null,
+  },
+  // `||`, not `??`: .env.example ships these as empty strings.
+  onlinePayments: { provider: process.env.ONLINE_PAYMENT_PROVIDER === 'kashier' ? 'kashier' : 'paymob' },
+  kashier: {
+    mode: process.env.KASHIER_MODE === 'live' ? 'live' : 'test',
+    merchantId: process.env.KASHIER_MERCHANT_ID || null,
+    apiKey: process.env.KASHIER_API_KEY || null,
+    secretKey: process.env.KASHIER_SECRET_KEY || null,
+    callbackBaseUrl: process.env.KASHIER_CALLBACK_BASE_URL || null,
   },
   fawry: {
     merchantCode: process.env.FAWRY_MERCHANT_CODE ?? null,

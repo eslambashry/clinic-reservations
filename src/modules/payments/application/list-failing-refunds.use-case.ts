@@ -3,6 +3,7 @@ import { PaymentMethod } from '@prisma/client';
 import { REFUND_CONSTANTS } from '../../../shared/config/constants';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { FailingRefundRow, RefundRepository } from '../infrastructure/refund.repository';
+import { OnlineGatewayProvider, OnlinePaymentGateways } from './online-payment-gateways';
 import { extractFawryReferenceCode } from './ports/fawry-gateway.port';
 
 export interface FailingRefund {
@@ -12,6 +13,8 @@ export interface FailingRefund {
   amount: string;
   currency: string;
   method: PaymentMethod;
+  /** Whose dashboard a manual refund has to be made on (File 12 Part 58). */
+  gateway: OnlineGatewayProvider | 'fawry';
   reason: string | null;
   attempts: number;
   /** Enough tries failed that someone should refund it on the gateway's dashboard. */
@@ -21,7 +24,7 @@ export interface FailingRefund {
   requestedAt: string;
   /** The gateway's id of the paid transaction; `null` for payments captured before it was recorded. */
   gatewayTransactionId: string | null;
-  /** The Fawry number, or the reference our payment carries at Paymob. */
+  /** The Fawry number, or the reference our payment carries at Paymob or Kashier. */
   gatewayReference: string | null;
   patient: { id: string; name: string; phone: string };
 }
@@ -34,8 +37,9 @@ export interface ListFailingRefundsResult {
 
 /**
  * `GET /v1/finance/refunds` (ADMIN): service-fee refunds the gateway keeps
- * refusing. Read-only: the worker keeps retrying, and it completes a Paymob
- * row by itself after a manual refund on Paymob's dashboard. The Fawry adapter
+ * refusing. Read-only: the worker keeps retrying, and it completes a
+ * Paymob or Kashier row by itself after a manual refund on that gateway's
+ * dashboard. The Fawry adapter
  * has no such check, so add one there before Fawry payments are switched on.
  */
 @Injectable()
@@ -43,6 +47,7 @@ export class ListFailingRefundsUseCase {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RefundRepository) private readonly refunds: RefundRepository,
+    @Inject(OnlinePaymentGateways) private readonly gateways: OnlinePaymentGateways,
   ) {}
 
   async execute(limit: number, now: Date = new Date()): Promise<ListFailingRefundsResult> {
@@ -51,11 +56,11 @@ export class ListFailingRefundsUseCase {
       this.refunds.listFailing(this.prisma, { staleBefore, limit }),
       this.refunds.countFailing(this.prisma, staleBefore),
     ]);
-    return { items: rows.map(toFailingRefund), totalCount };
+    return { items: rows.map((row) => toFailingRefund(row, this.gateways)), totalCount };
   }
 }
 
-function toFailingRefund(row: FailingRefundRow): FailingRefund {
+function toFailingRefund(row: FailingRefundRow, gateways: OnlinePaymentGateways): FailingRefund {
   const intent = row.payment_intent;
   const attempts = intent.payment_attempts;
   const paid = attempts.find((attempt) => attempt.gateway_transaction_id !== null);
@@ -68,6 +73,7 @@ function toFailingRefund(row: FailingRefundRow): FailingRefund {
     amount: row.amount.toFixed(2),
     currency: intent.currency,
     method: intent.method,
+    gateway: intent.method === 'FAWRY' ? 'fawry' : gateways.forAttempt(latest?.metadata),
     reason: row.reason,
     attempts: row.attempts,
     needsManualRefund: row.attempts >= REFUND_CONSTANTS.ALERT_AFTER_ATTEMPTS,

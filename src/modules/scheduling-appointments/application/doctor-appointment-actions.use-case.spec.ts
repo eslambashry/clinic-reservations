@@ -239,18 +239,20 @@ describe('Doctor-initiated appointment actions', () => {
         markHeld: jest.fn().mockResolvedValue(true),
         markBooked: jest.fn().mockResolvedValue(true),
       };
+      const audit = { record: jest.fn() };
+      const outbox = { emit: jest.fn() };
       const useCase = new RescheduleAppointmentUseCase(
         { $transaction: jest.fn((fn: any) => fn({})) } as any,
         appointments as any,
         slots as any,
         { create: jest.fn().mockResolvedValue({ id: 'hold-1', version: 1 }), markConverted: jest.fn() } as any,
-        { record: jest.fn() } as any,
-        { emit: jest.fn() } as any,
+        audit as any,
+        outbox as any,
         { execute: jest.fn().mockResolvedValue(scope) } as any,
         { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1', clinicBranchId: 'branch-1' }) } as any,
         { execute: jest.fn().mockResolvedValue([]) } as any,
       );
-      return { appointments, slots, useCase };
+      return { appointments, slots, audit, outbox, useCase };
     }
 
     it('lets an assistant reschedule within their branch scope, with no patient start-time cutoff', async () => {
@@ -261,6 +263,19 @@ describe('Doctor-initiated appointment actions', () => {
       // The current slot is never read for a provider: no cutoff applies.
       expect(slots.findById).toHaveBeenCalledTimes(1);
       expect(slots.findById).toHaveBeenCalledWith(expect.anything(), 'new-slot');
+    });
+
+    it.each([
+      ['assistant', assistantScope, assistantActor, ['AppointmentRescheduledByProvider', 'AppointmentRescheduledForPatient', 'AppointmentRescheduledByStaffForDoctor']],
+      ['doctor', doctorScope, doctorActor, ['AppointmentRescheduledByProvider', 'AppointmentRescheduledForPatient']],
+    ])('tells the patient when the %s moved the appointment (File 12 Part 60)', async (_who, scope, who, expected) => {
+      const { audit, outbox, useCase } = rescheduleUseCase(scope);
+
+      await useCase.execute('appointment-1', { newSlotId: 'new-slot' }, who);
+
+      expect(outbox.emit.mock.calls.map((call: unknown[]) => call[1])).toEqual(expected);
+      expect(outbox.emit).toHaveBeenCalledWith(expect.anything(), 'AppointmentRescheduledForPatient', { appointmentId: 'appointment-2', patientId: 'patient-1' });
+      expect(audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'scheduling_appointments.appointment.reschedule_by_provider' }));
     });
 
     it("404s an assistant's reschedule of an appointment outside their assigned branches", async () => {
