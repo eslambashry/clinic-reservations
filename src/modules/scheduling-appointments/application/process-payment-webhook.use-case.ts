@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../audit/application/audit.service';
 import { CaptureOnlinePaymentUseCase } from '../../payments/application/capture-online-payment.use-case';
-import { FindPaymentByGatewayReferenceUseCase, GatewayProvider } from '../../payments/application/find-payment-by-gateway-reference.use-case';
+import { FindPaymentByGatewayReferenceUseCase, GatewayProvider, PaymentLookupResult } from '../../payments/application/find-payment-by-gateway-reference.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from '../../payments/application/handle-late-payment-after-expiry.use-case';
 import { MarkOnlinePaymentFailedUseCase } from '../../payments/application/mark-online-payment-failed.use-case';
 import { FAWRY_GATEWAY, FawryGatewayPort } from '../../payments/application/ports/fawry-gateway.port';
@@ -12,6 +12,7 @@ import { ProcessWalletTopUpUseCase } from '../../payments/application/process-wa
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
 // import { computeRemainingBalance } from '../../payments/domain/payment-money.rules';
 import { GetAffiliationBillingInfoUseCase } from '../../provider-directory/application/get-affiliation-billing-info.use-case';
+import { ListAssistantUserIdsForBranchUseCase } from '../../provider-directory/application/list-assistant-user-ids-for-branch.use-case';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { WebhookEventRepository } from '../../../shared/core/webhooks/webhook-event.repository';
 import { OptimisticLockError } from '../../../shared/kernel/prisma/optimistic-lock';
@@ -83,6 +84,7 @@ export class ProcessPaymentWebhookUseCase {
     @Inject(GetAffiliationBillingInfoUseCase) private readonly affiliationBilling: GetAffiliationBillingInfoUseCase,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
+    @Inject(ListAssistantUserIdsForBranchUseCase) private readonly assistantUserIds: ListAssistantUserIdsForBranchUseCase,
   ) {}
 
   async execute(input: ProcessPaymentWebhookInput): Promise<ProcessPaymentWebhookResult> {
@@ -190,6 +192,9 @@ export class ProcessPaymentWebhookUseCase {
         // intent — nothing further to do (covers a duplicate success
         // delivery that arrives with a different `gatewayTransactionId`,
         // e.g. a gateway-side resend under a new delivery id).
+        if (payment.attemptStatus !== 'SUCCEEDED') {
+          await this.reportDuplicatePayment(tx, payment, event);
+        }
         return { handled: true };
       }
 
@@ -264,7 +269,41 @@ export class ProcessPaymentWebhookUseCase {
         patientId: payment.payerUserId,
       });
 
+      // Same fan-out as `ConfirmAppointmentUseCase`: every app booking is paid
+      // online, so this is where the doctor and the branch's assistants learn of it.
+      const isReschedule = Boolean(hold.rescheduled_from_appointment_id);
+      const { doctorUserId, clinicBranchId } = await this.affiliationBilling.execute(tx, slot.doctor_clinic_affiliation_id);
+      await this.outbox.emit(tx, isReschedule ? 'AppointmentRescheduledForDoctor' : 'NewAppointmentBookedForDoctor', {
+        appointmentId: appointment.id,
+        doctorUserId,
+      });
+      for (const assistantUserId of await this.assistantUserIds.execute(tx, clinicBranchId)) {
+        await this.outbox.emit(tx, isReschedule ? 'AppointmentRescheduledForAssistant' : 'NewAppointmentBookedForAssistant', {
+          appointmentId: appointment.id,
+          assistantUserId,
+        });
+      }
+
       return { handled: true };
+    }, { timeout: 15000 });
+  }
+
+  /**
+   * File 12 Part 60: a second session of the same payment was also paid (the
+   * patient retried while the first was still being approved). The booking is
+   * already settled by the other attempt, so this money is owed back, but no
+   * automatic refund exists for it: it is recorded for a manual refund at the gateway.
+   */
+  private async reportDuplicatePayment(tx: Prisma.TransactionClient, payment: PaymentLookupResult, event: ParsedWebhookEvent): Promise<void> {
+    this.logger.error(
+      { paymentIntentId: payment.paymentIntentId, paymentAttemptId: payment.paymentAttemptId, gatewayTransactionId: event.gatewayTransactionId },
+      'A second payment was collected for an already settled payment intent - refund it by hand at the gateway',
+    );
+    await this.audit.record(tx, {
+      actorUserId: payment.payerUserId,
+      action: 'payments.payment_attempt.duplicate_payment_detected',
+      resourceType: 'payment_attempt',
+      resourceId: payment.paymentAttemptId,
     });
   }
 

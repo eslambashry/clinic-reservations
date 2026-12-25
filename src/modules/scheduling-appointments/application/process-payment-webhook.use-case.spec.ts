@@ -11,6 +11,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
   const appointmentPayment = {
     paymentAttemptId: 'attempt-1',
+    attemptStatus: 'INITIATED' as const,
     paymentIntentId: 'intent-1',
     payerUserId: 'patient-1',
     payableType: 'APPOINTMENT' as const,
@@ -31,7 +32,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
   const activeHold = { id: 'hold-1', slot_id: 'slot-1', version: 1, status: 'ACTIVE', expires_at: new Date(Date.now() + 60_000), rescheduled_from_appointment_id: null };
   const slot = { id: 'slot-1', doctor_clinic_affiliation_id: 'aff-1' };
-  const billing = { consultFee: '200.00', currency: 'EGP', doctorId: 'doctor-1' };
+  const billing = { consultFee: '200.00', currency: 'EGP', doctorId: 'doctor-1', doctorUserId: 'doctor-user-1', clinicBranchId: 'branch-1' };
 
   function setup() {
     const tx = buildTx();
@@ -61,6 +62,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
     const affiliationBilling = { execute: jest.fn() };
     const audit = { record: jest.fn() };
     const outbox = { emit: jest.fn() };
+    const assistantUserIds = { execute: jest.fn().mockResolvedValue(['assistant-1', 'assistant-2']) };
 
     const useCase = new ProcessPaymentWebhookUseCase(
       prisma as any,
@@ -78,6 +80,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
       affiliationBilling as any,
       audit as any,
       outbox as any,
+      assistantUserIds as any,
     );
 
     return {
@@ -97,6 +100,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
       affiliationBilling,
       audit,
       outbox,
+      assistantUserIds,
       useCase,
     };
   }
@@ -277,7 +281,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
     it('is a no-op when the intent was already resolved by an earlier delivery (scenario: duplicate Fawry/wallet webhook)', async () => {
       const { holds, findPayment, useCase } = setup();
-      findPayment.execute.mockResolvedValue({ ...appointmentPayment, intentStatus: 'CAPTURED' });
+      findPayment.execute.mockResolvedValue({ ...appointmentPayment, intentStatus: 'CAPTURED', attemptStatus: 'SUCCEEDED' });
 
       const result = await useCase.execute({ provider: 'paymob', rawBody, hmac });
 
@@ -306,9 +310,72 @@ describe('ProcessPaymentWebhookUseCase', () => {
       expect(result).toEqual({ handled: true });
     });
 
+    describe('telling the clinic about a paid booking (File 12 Part 60)', () => {
+      function arrange(hold: any = activeHold) {
+        const s = setup();
+        s.findPayment.execute.mockResolvedValue(appointmentPayment);
+        s.holds.findByPaymentIntentId.mockResolvedValue(hold);
+        s.slots.findById.mockResolvedValue(slot);
+        s.slots.markBooked.mockResolvedValue(true);
+        s.affiliationBilling.execute.mockResolvedValue(billing);
+        s.appointments.create.mockResolvedValue({ id: 'appointment-1' });
+        const events = () => s.outbox.emit.mock.calls.map((call: unknown[]) => [call[1], call[2]]);
+        return { ...s, events };
+      }
+
+      it('tells the doctor and every assistant of that branch, once each', async () => {
+        const { tx, assistantUserIds, events, useCase } = arrange();
+
+        await useCase.execute({ provider: 'kashier', rawBody, hmac });
+
+        expect(assistantUserIds.execute).toHaveBeenCalledWith(tx, 'branch-1');
+        expect(events()).toEqual([
+          ['AppointmentConfirmed', { appointmentId: 'appointment-1', slotId: 'slot-1', patientId: 'patient-1' }],
+          ['NewAppointmentBookedForDoctor', { appointmentId: 'appointment-1', doctorUserId: 'doctor-user-1' }],
+          ['NewAppointmentBookedForAssistant', { appointmentId: 'appointment-1', assistantUserId: 'assistant-1' }],
+          ['NewAppointmentBookedForAssistant', { appointmentId: 'appointment-1', assistantUserId: 'assistant-2' }],
+        ]);
+      });
+
+      it('uses the reschedule wording when the hold replaces an earlier appointment', async () => {
+        const { events, useCase } = arrange({ ...activeHold, rescheduled_from_appointment_id: 'appointment-0' });
+
+        await useCase.execute({ provider: 'kashier', rawBody, hmac });
+
+        expect(events().map(([name]: any) => name)).toEqual([
+          'AppointmentConfirmed', 'AppointmentRescheduledForDoctor', 'AppointmentRescheduledForAssistant', 'AppointmentRescheduledForAssistant',
+        ]);
+      });
+
+      it('tells nobody for a replayed delivery, or a payment that came too late', async () => {
+        const replay = arrange();
+        replay.webhookEvents.tryRecordFirstDelivery.mockResolvedValue(false);
+        await replay.useCase.execute({ provider: 'kashier', rawBody, hmac });
+        expect(replay.events()).toEqual([]);
+
+        const late = arrange({ ...activeHold, status: 'EXPIRED' });
+        await late.useCase.execute({ provider: 'kashier', rawBody, hmac });
+        expect(late.events()).toEqual([]);
+      });
+    });
+
+    it('records a second paid attempt on a settled intent for a manual refund, and changes nothing else', async () => {
+      const { tx, findPayment, audit, captureOnlinePayment, handleLatePayment, appointments, useCase } = setup();
+      const error = jest.spyOn((useCase as any).logger, 'error').mockImplementation();
+      findPayment.execute.mockResolvedValue({ ...appointmentPayment, paymentAttemptId: 'attempt-2', intentStatus: 'CAPTURED', attemptStatus: 'INITIATED' });
+
+      await expect(useCase.execute({ provider: 'kashier', rawBody, hmac })).resolves.toEqual({ handled: true });
+
+      expect(error).toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(tx, expect.objectContaining({ action: 'payments.payment_attempt.duplicate_payment_detected', resourceId: 'attempt-2' }));
+      expect(captureOnlinePayment.execute).not.toHaveBeenCalled();
+      expect(handleLatePayment.execute).not.toHaveBeenCalled();
+      expect(appointments.create).not.toHaveBeenCalled();
+    });
+
     it('a retried success webhook creates no second appointment (intent already CAPTURED)', async () => {
       const { findPayment, holds, appointments, useCase } = setup();
-      findPayment.execute.mockResolvedValue({ ...appointmentPayment, intentStatus: 'CAPTURED' });
+      findPayment.execute.mockResolvedValue({ ...appointmentPayment, intentStatus: 'CAPTURED', attemptStatus: 'SUCCEEDED' });
       holds.findByPaymentIntentId.mockResolvedValue(activeHold);
 
       await useCase.execute({ provider: 'paymob', rawBody, hmac });

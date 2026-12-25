@@ -1,11 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { PayableType, PaymentAttempt, PaymentIntentStatus, PaymentMethod, Prisma } from '@prisma/client';
+import { PayableType, PaymentAttempt, PaymentAttemptStatus, PaymentIntentStatus, PaymentMethod, Prisma } from '@prisma/client';
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
 import { OnlineGatewayProvider } from './online-payment-gateways';
 
 export interface PaymentLookupResult {
   paymentAttemptId: string;
+  attemptStatus: PaymentAttemptStatus;
   paymentIntentId: string;
   payerUserId: string;
   payableType: PayableType;
@@ -55,6 +56,7 @@ export class FindPaymentByGatewayReferenceUseCase {
 
     return {
       paymentAttemptId: attempt.id,
+      attemptStatus: attempt.status,
       paymentIntentId: intent.id,
       payerUserId: intent.payer_user_id,
       payableType: intent.payable_type,

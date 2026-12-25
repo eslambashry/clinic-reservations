@@ -105,7 +105,7 @@ export class InitiateOnlinePaymentUseCase {
 
   async prepare(tx: Prisma.TransactionClient, input: InitiateOnlinePaymentInput): Promise<PreparedOnlinePayment> {
     const intent = input.existingPaymentIntentId
-      ? await this.loadRetryableIntent(tx, input.existingPaymentIntentId)
+      ? await this.loadRetryableIntent(tx, input.existingPaymentIntentId, input.method)
       : await this.paymentIntents.create(tx, {
           payerUserId: input.payerUserId,
           payableType: input.payableType,
@@ -195,10 +195,14 @@ export class InitiateOnlinePaymentUseCase {
     await this.paymentAttempts.updateStatus(tx, paymentAttemptId, 'FAILED', { failureCode: 'GATEWAY_INITIATE_FAILED' });
   }
 
-  private async loadRetryableIntent(tx: Prisma.TransactionClient, paymentIntentId: string) {
+  private async loadRetryableIntent(tx: Prisma.TransactionClient, paymentIntentId: string, method: OnlinePaymentMethod) {
     const intent = await this.paymentIntents.findById(tx, paymentIntentId);
     if (!intent || intent.status !== 'CREATED') {
       throw new BusinessRuleError('PAYMENT_INTENT_NOT_RETRYABLE', 'لا يمكن إعادة محاولة هذه الدفعة.', { paymentIntentId });
+    }
+    if (intent.method !== method) {
+      // The patient may switch between card and e-wallet on a retry; the payments page shows this value.
+      await this.paymentIntents.updateMethod(tx, intent.id, method);
     }
     return intent;
   }

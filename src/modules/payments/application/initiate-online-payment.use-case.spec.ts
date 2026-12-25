@@ -21,7 +21,7 @@ describe('InitiateOnlinePaymentUseCase', () => {
 
   function setup(active: 'paymob' | 'kashier' = 'paymob') {
     const tx = buildTx();
-    const paymentIntents = { create: jest.fn(), findById: jest.fn() };
+    const paymentIntents = { create: jest.fn(), findById: jest.fn(), updateMethod: jest.fn() };
     // The DB assigns `fawry_merchant_ref_num` from a sequence on insert.
     const paymentAttempts = { create: jest.fn().mockResolvedValue({ fawry_merchant_ref_num: BigInt(4242) }), updateStatus: jest.fn() };
     const gateway = { initiateCardPayment: jest.fn(), initiateMobileWalletPayment: jest.fn() };
@@ -161,6 +161,19 @@ describe('InitiateOnlinePaymentUseCase', () => {
 
     expect(paymentIntents.create).not.toHaveBeenCalled();
     expect(prepared.paymentIntentId).toBe('intent-1');
+  });
+
+  it.each([
+    ['CARD', 0],
+    ['MOBILE_WALLET', 1],
+  ] as const)('keeps the intent method in step with a %s retry of a card payment', async (method, updates) => {
+    const { tx, paymentIntents, useCase } = setup();
+    paymentIntents.findById.mockResolvedValue({ ...intent, method: 'CARD' });
+
+    await useCase.prepare(tx, { ...baseInput, method, existingPaymentIntentId: 'intent-1' });
+
+    expect(paymentIntents.updateMethod).toHaveBeenCalledTimes(updates);
+    if (updates) expect(paymentIntents.updateMethod).toHaveBeenCalledWith(tx, 'intent-1', method);
   });
 
   it('stores full_amount on a new intent and sends the (partial) amount to the gateway', async () => {

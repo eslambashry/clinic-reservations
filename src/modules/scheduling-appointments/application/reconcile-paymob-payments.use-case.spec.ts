@@ -5,13 +5,13 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
     paymentIntentId: 'pi1',
     payableType: 'WALLET_TOPUP',
     createdAt: new Date(),
-    attempt: { id: 'att1', status: 'INITIATED', gatewayReference: 'att1', gateway: 'paymob' },
+    unresolvedAttempts: [{ id: 'att1', gatewayReference: 'att1', gateway: 'paymob' }],
     ...over,
   });
   const event = { gatewayReference: 'att1', gatewayTransactionId: 't1', success: true, amountCents: 1000, currency: 'EGP' };
 
-  function setup(items: any[], inquiry: any) {
-    const findStale = { execute: jest.fn().mockResolvedValue(items) };
+  function setup(items: any[], inquiry: any, closed: any[] = []) {
+    const findStale = { execute: jest.fn((input: any) => Promise.resolve(input.statuses.includes('CREATED') ? items : closed)) };
     const gateway = { queryTransaction: jest.fn().mockImplementation(() => (inquiry instanceof Error ? Promise.reject(inquiry) : Promise.resolve(inquiry))) };
     const processWebhook = { processVerifiedEvent: jest.fn().mockResolvedValue({ handled: true }) };
     const gateways = { get: jest.fn().mockReturnValue(gateway) };
@@ -29,8 +29,8 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
   });
 
   it('asks Kashier about an attempt that was sent to Kashier (File 12 Part 58)', async () => {
-    const attempt = { id: 'att1', status: 'INITIATED', gatewayReference: 'att1', gateway: 'kashier' };
-    const { uc, gateways, processWebhook } = setup([item({ attempt })], { status: 'PAID', event, rawBody: { orderId: 'k' } });
+    const unresolvedAttempts = [{ id: 'att1', gatewayReference: 'att1', gateway: 'kashier' }];
+    const { uc, gateways, processWebhook } = setup([item({ unresolvedAttempts })], { status: 'PAID', event, rawBody: { orderId: 'k' } });
     await uc.execute();
     expect(gateways.get).toHaveBeenCalledWith('kashier');
     expect(processWebhook.processVerifiedEvent).toHaveBeenCalledWith('kashier', { orderId: 'k' }, event);
@@ -51,9 +51,49 @@ describe('ReconcilePaymobPaymentsUseCase', () => {
 
   it('skips intents without an INITIATED attempt without calling the gateway', async () => {
     const { uc, gateway } = setup([], null);
-    expect(await uc.reconcileOne(item({ attempt: { id: 'a', status: 'FAILED', gatewayReference: 'a' } }))).toBe('SKIPPED');
-    expect(await uc.reconcileOne(item({ attempt: null }))).toBe('SKIPPED');
+    expect(await uc.reconcileOne(item({ unresolvedAttempts: [] }))).toBe('SKIPPED');
     expect(gateway.queryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('also finds money taken on an appointment payment the expiry sweep already cancelled (File 12 Part 60)', async () => {
+    const cancelled = item({ paymentIntentId: 'pi9', payableType: 'APPOINTMENT' });
+    const { uc, findStale, processWebhook } = setup([], { status: 'PAID', event }, [cancelled]);
+    expect(await uc.execute()).toEqual({ checked: 1, paid: 1, failed: 0 });
+    expect(findStale.execute).toHaveBeenCalledWith(expect.objectContaining({ payableTypes: ['APPOINTMENT'], statuses: ['CANCELLED', 'CAPTURED', 'REFUNDED'] }));
+    expect(processWebhook.processVerifiedEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['2026-12-25T10:20:00Z', '2026-12-25T08:20:00.000Z'],
+    ['2026-12-25T10:00:00Z', '2026-12-23T10:00:00.000Z'],
+  ])('at %s looks for closed payments back to %s', async (now, newerThan) => {
+    const { uc, findStale } = setup([], null);
+    await uc.execute(new Date(now));
+    expect(findStale.execute.mock.calls[1][0].newerThan.toISOString()).toBe(newerThan);
+  });
+
+  it('checks every unresolved attempt, so an earlier paid one is not missed behind a retry', async () => {
+    const { uc, gateway, processWebhook } = setup([], null);
+    gateway.queryTransaction.mockImplementation((ref: string) => Promise.resolve(ref === 'old' ? { status: 'PAID', event } : { status: 'NOT_FOUND' }));
+    const unresolvedAttempts = ['new', 'old'].map((id) => ({ id, gatewayReference: id, gateway: 'kashier' as const }));
+    expect(await uc.reconcileAttempts('pi1', unresolvedAttempts)).toBe('PAID');
+    expect(processWebhook.processVerifiedEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports ERROR, never "unpaid", when one attempt could not be checked', async () => {
+    const { uc, gateway } = setup([], null);
+    jest.spyOn((uc as any).logger, 'warn').mockImplementation();
+    gateway.queryTransaction.mockImplementation((ref: string) => (ref === 'old' ? Promise.reject(new Error('timeout')) : Promise.resolve({ status: 'NOT_FOUND' })));
+    const unresolvedAttempts = ['new', 'old'].map((id) => ({ id, gatewayReference: id, gateway: 'kashier' as const }));
+    expect(await uc.reconcileAttempts('pi1', unresolvedAttempts)).toBe('ERROR');
+  });
+
+  it('stops the run when the gateway keeps failing', async () => {
+    const { uc, gateway } = setup(Array.from({ length: 20 }, () => item()), new Error('down'));
+    jest.spyOn((uc as any).logger, 'warn').mockImplementation();
+    jest.spyOn((uc as any).logger, 'error').mockImplementation();
+    expect((await uc.execute()).checked).toBe(5);
+    expect(gateway.queryTransaction).toHaveBeenCalledTimes(5);
   });
 
   it('swallows gateway errors per item and keeps going', async () => {

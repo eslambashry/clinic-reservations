@@ -9,6 +9,7 @@ import {
   InitiateOnlineAppointmentPaymentResult,
   InitiateOnlineAppointmentPaymentUseCase,
 } from '../application/initiate-online-appointment-payment.use-case';
+import { GetHoldPaymentStatusUseCase, HoldPaymentStatusResult } from '../application/get-hold-payment-status.use-case';
 import { ListAppointmentsResult, ListAppointmentsUseCase } from '../application/list-appointments.use-case';
 import { RescheduleAppointmentResult, RescheduleAppointmentUseCase } from '../application/reschedule-appointment.use-case';
 import { CurrentUser } from '../../../shared/core/auth/current-user.decorator';
@@ -43,6 +44,7 @@ export class AppointmentsController {
     @Inject(ListAppointmentsUseCase) private readonly listAppointments: ListAppointmentsUseCase,
     @Inject(GetAppointmentUseCase) private readonly getAppointment: GetAppointmentUseCase,
     @Inject(InitiateOnlineAppointmentPaymentUseCase) private readonly initiateOnlinePayment: InitiateOnlineAppointmentPaymentUseCase,
+    @Inject(GetHoldPaymentStatusUseCase) private readonly getHoldPaymentStatus: GetHoldPaymentStatusUseCase,
   ) {}
 
   @Post('hold')
@@ -77,6 +79,21 @@ export class AppointmentsController {
     @CurrentUser() user: AccessTokenPayload,
   ): Promise<InitiateOnlineAppointmentPaymentResult> {
     return this.initiateOnlinePayment.execute(holdId, dto, user);
+  }
+
+  @Get(':holdId/payments')
+  @ApiOperation({
+    summary: "Status of a hold's online payment (File 12 Part 60): PENDING, FAILED (may pay again), CONFIRMED, EXPIRED, REFUND_PENDING or REFUNDED",
+  })
+  holdPaymentStatus(@Param('holdId', ParseUUIDPipe) holdId: string, @CurrentUser() user: AccessTokenPayload): Promise<HoldPaymentStatusResult> {
+    return this.getHoldPaymentStatus.execute(holdId, user);
+  }
+
+  @Post(':holdId/payments/check')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Same status, after asking the gateway about a payment with no outcome yet (a lost webhook) — File 12 Part 60' })
+  checkHoldPayment(@Param('holdId', ParseUUIDPipe) holdId: string, @CurrentUser() user: AccessTokenPayload): Promise<HoldPaymentStatusResult> {
+    return this.getHoldPaymentStatus.check(holdId, user);
   }
 
   @Post(':appointmentId/cancel')

@@ -14,7 +14,8 @@
 - **The patient wallet is retired in the app.** Nothing new is credited to it. `/v1/wallet`, `/transactions`, `/top-up` and `INTERNAL_WALLET` still answer, only for installed builds up to 33. Leftover balances are paid out through `/v1/wallet/withdrawals`, which accepts the whole balance even below the minimum.
 - **What the admin sees:** `GET /v1/finance/refunds` lists refunds the gateway has refused at least once, with the gateway's name and transaction id. Read-only: the worker keeps retrying, and completes the row by itself after a manual refund on that gateway's dashboard (the Fawry adapter has no such check; `FAWRY` is disabled). `needsManualRefund` is true from attempt 5.
 - **Withdrawal alert:** `POST /v1/wallet/withdrawals` emits `NewWithdrawalRequestForAdmin` for every admin. It never carries the payout account or holder name.
-- **Not covered:** a late payment whose webhook is lost completely (reconciliation reads `CREATED` intents only), and late payments ignored before this change. Both need a manual refund on the Paymob dashboard.
+- **Lost webhooks (2026-12-25, File 12 Part 60):** reconciliation also finds money on appointment intents that were already cancelled or captured: every run for 2 hours, then hourly up to 48 hours. Older ones need a manual refund on the gateway's dashboard.
+- **Duplicate payment:** a retry is refused with `PAYMENT_ALREADY_RECEIVED` if the earlier session was paid. A second collected payment is only logged and audited (`duplicate_payment_detected`), never refunded automatically.
 
 **MVP** — owns `PaymentIntent`, `PaymentAttempt`, `PaymentSplit`, `Refund`, `ProviderLedgerEntry`, `Wallet`, `WalletTransaction` (see `prisma/schema/payments.prisma`), per File 11 Part 03.
 

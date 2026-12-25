@@ -40,6 +40,11 @@ export class PaymentAttemptRepository {
     await db.paymentAttempt.update({ where: { id }, data: { status: 'SUCCEEDED', gateway_transaction_id: gatewayTransactionId } });
   }
 
+  /** An attempt that collected the money stays `SUCCEEDED`, whatever order the gateway's deliveries arrive in. */
+  async markFailed(db: Prisma.TransactionClient, id: string, failureCode: string): Promise<void> {
+    await db.paymentAttempt.updateMany({ where: { id, status: { not: 'SUCCEEDED' } }, data: { status: 'FAILED', failure_code: failureCode } });
+  }
+
   /**
    * Used to resolve a Fawry-specific `referenceNumber` back out of
    * `PaymentAttempt.metadata` (stored there at charge time by

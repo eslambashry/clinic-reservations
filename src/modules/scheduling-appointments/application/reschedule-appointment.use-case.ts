@@ -135,9 +135,9 @@ export class RescheduleAppointmentUseCase {
           actorUserId: actor.sub,
           actorRoleMembershipId: actor.roleMembershipId,
           action:
-            scope.kind === 'DOCTOR'
-              ? 'scheduling_appointments.appointment.reschedule_by_provider'
-              : 'scheduling_appointments.appointment.reschedule',
+            scope.kind === 'PATIENT'
+              ? 'scheduling_appointments.appointment.reschedule'
+              : 'scheduling_appointments.appointment.reschedule_by_provider',
           resourceType: 'appointment',
           resourceId: appointment.id,
           subjectPatientId: appointment.patient_id,
@@ -196,7 +196,7 @@ export class RescheduleAppointmentUseCase {
           subjectPatientId: appointment.patient_id,
         });
 
-        if (scope.kind === 'DOCTOR') {
+        if (scope.kind !== 'PATIENT') {
           await this.outbox.emit(tx, 'AppointmentRescheduledByProvider', {
             appointmentId: replacement.id,
             previousAppointmentId: appointment.id,
@@ -205,6 +205,18 @@ export class RescheduleAppointmentUseCase {
             patientId: appointment.patient_id,
             doctorClinicAffiliationId: appointment.doctor_clinic_affiliation_id,
           });
+          // The patient did not ask for this move, so they must be told of the new time.
+          await this.outbox.emit(tx, 'AppointmentRescheduledForPatient', {
+            appointmentId: replacement.id,
+            patientId: appointment.patient_id,
+          });
+          if (scope.kind === 'CLINIC_STAFF') {
+            const { doctorUserId } = await this.affiliationBilling.execute(tx, appointment.doctor_clinic_affiliation_id);
+            await this.outbox.emit(tx, 'AppointmentRescheduledByStaffForDoctor', {
+              appointmentId: replacement.id,
+              doctorUserId,
+            });
+          }
         } else if (patientBilling) {
           // Patient-initiated: tell the patient it is confirmed and fan out to
           // the doctor/assistants exactly like a confirm-of-a-reschedule-hold.

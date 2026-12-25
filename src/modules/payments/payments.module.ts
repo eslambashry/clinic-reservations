@@ -13,6 +13,7 @@ import { CaptureOnlinePaymentUseCase } from './application/capture-online-paymen
 import { CapturePayAtClinicPaymentUseCase } from './application/capture-pay-at-clinic-payment.use-case';
 import { FindPaymentByGatewayReferenceUseCase } from './application/find-payment-by-gateway-reference.use-case';
 import { GetFinanceSummaryUseCase } from './application/get-finance-summary.use-case';
+import { GetOnlinePaymentStateUseCase } from './application/get-online-payment-state.use-case';
 import { GetProviderOutstandingBalanceUseCase } from './application/get-provider-outstanding-balance.use-case';
 import { GetWalletUseCase } from './application/get-wallet.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from './application/handle-late-payment-after-expiry.use-case';
@@ -118,6 +119,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     ProcessWalletTopUpUseCase,
     CancelOnlinePaymentIntentUseCase,
     FindStalePendingOnlinePaymentsUseCase,
+    GetOnlinePaymentStateUseCase,
     ExpireStaleWalletTopUpUseCase,
     InitiateWalletTopUpUseCase,
     GetWalletUseCase,
@@ -152,6 +154,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     ProcessWalletTopUpUseCase,
     CancelOnlinePaymentIntentUseCase,
     FindStalePendingOnlinePaymentsUseCase,
+    GetOnlinePaymentStateUseCase,
     ExpireStaleWalletTopUpUseCase,
     RequestServiceFeeRefundUseCase,
   ],

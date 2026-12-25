@@ -90,6 +90,10 @@ unchanged `PAY_AT_CLINIC` one. This webhook controller is hosted here
 (not in `payments`) specifically to avoid a circular module import — see
 its own doc comment. See `payments/README.md` for the wallet/gateway side.
 
+### Hold payment status (2026-12-25, File 12 Part 60)
+
+`GET /v1/appointments/{holdId}/payments` is what a client polls after opening the gateway page: `PENDING`, `FAILED`, `EXPIRED`, `CONFIRMED`, `REFUND_PENDING` or `REFUNDED`. `POST …/payments/check` asks the gateway first. Prefer them to polling `GET /v1/appointments/{appointmentId}` for a 404.
+
 ### Provider visit-status timing — revised 2026-09-25
 
 Visit-state changes are not restricted by the appointment slot start or end.

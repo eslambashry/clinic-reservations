@@ -2380,3 +2380,28 @@ The canceller's authorization scope decides, not the `reason` sent in the reques
 **Admin visibility (2026-12-23, later the same day).** A new withdrawal request notifies every admin (`NewWithdrawalRequestForAdmin`, no payout account in the event). `GET /v1/finance/refunds` (ADMIN) lists the refunds a gateway keeps refusing. No refund is ever `FAILED`, because retries do not stop, so the list selects `attempts > 0` on open rows; `PROCESSING` rows with `attempts = 0` stay out. There is no retry or mark-as-refunded action: Ops refunds on the Paymob dashboard and the next run completes the row. The Fawry adapter does not check for an earlier refund; that must be added before `FAWRY` is enabled.
 
 **Before go-live.** Run one card refund and one mobile-wallet refund in Paymob test mode and check the response fields the adapter reads. Neither was possible from the development machine.
+
+## Part 60 — 2026-12-25 addendum — Pre-launch audit of booking and online payment
+
+Fixes found while reviewing the live release (`e1ee4b7`). No migration. Every API change is additive, so installed builds keep working. Deploy the worker, then the API, then an app build that uses it: an older worker would mark the new event names `SKIPPED`.
+
+**Hold payment status.** `GET /v1/appointments/{holdId}/payments` answers `PENDING`, `FAILED` (declined, the hold can be paid again), `EXPIRED`, `CONFIRMED`, `REFUND_PENDING` or `REFUNDED`, for the hold's own patient. `POST …/payments/check` returns the same after asking the gateway about an attempt with no outcome. Before this the app could only poll the appointment and read every other result as 404. The gateway's return page is never proof of payment.
+
+**Money that was taken always ends as a booking or a refund.**
+- Reconciliation also checks appointment intents that are no longer `CREATED`. A card hold lasts 5 minutes, so the sweep had usually cancelled the intent before the first check, and a payment whose webhook was lost was never found. These are checked on every run for 2 hours, then hourly for 48 hours. All unresolved attempts are checked, not only the latest.
+- A retry first asks the gateway about the earlier session. If it was paid, the retry is refused with 409 `PAYMENT_ALREADY_RECEIVED` and the first payment is processed.
+- If two sessions are paid anyway, the second is logged as an error and audited (`payments.payment_attempt.duplicate_payment_detected`). It is **not** refunded automatically: `refunds` allows one refund per intent. Open owner decision.
+- A failure that arrives late never overwrites a successful attempt.
+- Switching method on a retry updates the intent's `method`.
+
+**Who is told.** A booking confirmed by webhook, which is every booking from the app, now notifies the doctor and the branch's assistants. It did not before. When the clinic moves an appointment the patient is told (`AppointmentRescheduledForPatient`), and the doctor is told if an assistant moved it (`AppointmentRescheduledByStaffForDoctor`). Use a new event name when adding a notification to an existing event: registering a handler re-queues old `SKIPPED` rows with that name.
+
+**Refund on the appointment.** `payment.refundStatus` (`PENDING` or `COMPLETED`) and `payment.refundAmount` are present on the patient's appointment once a refund was requested.
+
+**Rate limit.** `trust proxy` is `TRUST_PROXY_HOPS = 1`, for Cloud Run without a load balancer. Before this `req.ip` was the proxy's address, so callers shared one limit. Raise it by one for each proxy added in front (a load balancer, a CDN). A value that is too high lets a client choose its own address.
+
+**Return page.** Two fixed Arabic pages under the صحتين بلس brand. Only an explicit `false` selects "payment not completed".
+
+**Evidence.** `test/online-payment.e2e-spec.ts` runs these flows over HTTP on a real Postgres with a stand-in gateway. Nothing in this part was run against Kashier.
+
+**Open.** Refund of a duplicate payment. Clinic staff can still book into or move to a slot that has already ended. Assistants are not told when the doctor cancels.

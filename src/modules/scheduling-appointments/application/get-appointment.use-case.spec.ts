@@ -87,4 +87,23 @@ describe('GetAppointmentUseCase', () => {
       serviceFee: '12.00',
     });
   });
+
+  it.each([
+    ['PENDING', ['REQUESTED'], '7.50'],
+    ['PENDING', ['FAILED'], '7.50'],
+    ['PENDING', ['COMPLETED', 'PROCESSING'], '15.00'],
+    ['COMPLETED', ['COMPLETED'], '7.50'],
+  ])('tells the patient the fee refund is %s for refunds %j', async (refundStatus, statuses, refundAmount) => {
+    const { appointments, useCase } = setup();
+    appointments.findByIdWithSlotTimes.mockResolvedValue({
+      ...appointment,
+      status: 'CANCELLED',
+      payment_intent: {
+        method: 'CARD', amount: { toFixed: () => '12.00' }, full_amount: null, currency: 'EGP',
+        refunds: statuses.map((status) => ({ amount: { toFixed: () => '7.50' }, status })),
+      },
+    });
+
+    await expect(useCase.execute('appointment-1', actor)).resolves.toMatchObject({ payment: { serviceFee: '12.00', refundStatus, refundAmount } });
+  });
 });
