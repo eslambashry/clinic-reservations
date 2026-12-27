@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { Residence, toResidence } from '../../../shared/core/residence/residence';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { RoleMembershipRepository } from '../infrastructure/role-membership.repository';
 import { UserRepository } from '../infrastructure/user.repository';
@@ -16,6 +17,8 @@ export interface GetCurrentUserResult {
   activeRole: string;
   displayName: string | null;
   email: string | null;
+  /** Where the user lives, as they entered it; `null` until they fill it in (File 12 Part 61). */
+  residence: Residence | null;
   /**
    * The active membership's own scope id (e.g. a pharmacy branch id for
    * PHARMACY_STAFF) — null for context types with no scope (PATIENT).
@@ -53,6 +56,7 @@ export class GetCurrentUserUseCase {
       activeRole: input.activeRoleCode,
       displayName,
       email: user.email,
+      residence: toResidence(user.residence_governorate, user.residence_city, user.residence_area),
       contextId: activeMembership?.context_id ?? null,
     };
   }

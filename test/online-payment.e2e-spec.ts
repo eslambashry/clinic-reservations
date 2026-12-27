@@ -157,9 +157,10 @@ describe('Online payment of a booking (e2e)', () => {
   const get = (path: string, token: string) => request(app.getHttpServer()).get(`/v1${path}`).set('Authorization', `Bearer ${token}`);
 
   const newSlot = async () => {
-    const start = new Date(Date.now() + 48 * 3600_000 + nextHour++ * 3600_000);
+    const visitNumber = ++nextHour;
+    const start = new Date(Date.now() + 48 * 3600_000 + visitNumber * 3600_000);
     const slot = await prisma.appointmentSlot.create({
-      data: { doctor_clinic_affiliation_id: affiliationId, start_at: start, end_at: new Date(start.getTime() + 1800_000) },
+      data: { doctor_clinic_affiliation_id: affiliationId, start_at: start, end_at: new Date(start.getTime() + 1800_000), visit_number: visitNumber },
     });
     return slot.id;
   };
@@ -306,6 +307,54 @@ describe('Online payment of a booking (e2e)', () => {
     await webhook(reference);
     await app.get(ProcessPendingRefundsUseCase).execute();
     expect(gateway.refunded.filter((item) => item === reference)).toHaveLength(1);
+  });
+
+  it('booked for someone else: the person stays on the visit through payment and a move, and only the right eyes see them (File 12 Part 61)', async () => {
+    const bookedFor = { fullName: 'فاطمة أحمد', phone: '+201012345679', residence: { governorate: 'DAK', city: 'ميت غمر', area: 'دنديط' } };
+    const [slotId, newSlotId] = [await newSlot(), await newSlot()];
+    const body = { doctorClinicAffiliationId: affiliationId, slotId, patientId };
+    await post('/appointments/hold', patientToken, { ...body, bookedFor: { ...bookedFor, residence: { governorate: 'DAK' } } }).expect(400);
+    const held = await post('/appointments/hold', patientToken, { ...body, bookedFor }).expect(201);
+    const holdId = held.body.data.holdId;
+    const reference = await startPayment(holdId);
+    settle(reference, 'PAID');
+    await webhook(reference);
+    const { appointmentId } = await status(holdId);
+
+    const doctorView = async (id: string) => (await get(`/doctors/me/appointments/${id}`, doctorToken).expect(200)).body.data;
+    expect(await doctorView(appointmentId)).toMatchObject({ patientId, bookedFor, patientResidence: null });
+    // File 12 Part 62: patient and doctor see the number of the slot; a move takes the new slot's.
+    const numberOf = async (id: string) => (await prisma.appointmentSlot.findUniqueOrThrow({ where: { id } })).visit_number;
+    const visitNumber = await numberOf(slotId);
+    expect(visitNumber).toEqual(expect.any(Number));
+    expect(await doctorView(appointmentId)).toMatchObject({ visitNumber });
+    expect((await get(`/appointments/${appointmentId}`, patientToken).expect(200)).body.data.visitNumber).toBe(visitNumber);
+    expect((await get(`/appointments/${appointmentId}`, patientToken).expect(200)).body.data.bookedFor).toEqual(bookedFor);
+    await get(`/appointments/${appointmentId}`, otherPatientToken).expect(404);
+
+    const moved = await post(`/doctors/me/appointments/${appointmentId}/reschedule`, doctorToken, { newSlotId });
+    expect([200, 201]).toContain(moved.status);
+    expect(moved.body.data.visitNumber).toBe(await numberOf(newSlotId));
+    expect(await doctorView(moved.body.data.appointmentId)).toMatchObject({ bookedFor, visitNumber: await numberOf(newSlotId) });
+    expect(await doctorView(appointmentId)).toMatchObject({ visitNumber: null });
+  });
+
+  it("own booking: the doctor sees the residence from the patient's profile", async () => {
+    const residence = { governorate: 'GIZ', city: 'العياط', area: null };
+    const saved = await request(app.getHttpServer())
+      .patch('/v1/auth/me')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ residence: { governorate: 'GIZ', city: '  العياط ' } })
+      .expect(200);
+    expect(saved.body.data).toMatchObject({ displayName: 'E2E PATIENT', residence });
+
+    const holdId = await hold(await newSlot());
+    const reference = await startPayment(holdId);
+    settle(reference, 'PAID');
+    await webhook(reference);
+    const { appointmentId } = await status(holdId);
+    const res = await get(`/doctors/me/appointments/${appointmentId}`, doctorToken).expect(200);
+    expect(res.body.data).toMatchObject({ patientResidence: residence, bookedFor: null });
   });
 
   it("never shows a patient another patient's payment", async () => {

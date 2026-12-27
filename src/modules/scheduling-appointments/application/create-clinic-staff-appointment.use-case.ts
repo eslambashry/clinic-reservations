@@ -136,6 +136,7 @@ export class CreateClinicStaffAppointmentUseCase {
         slotId: slot.id,
         patientId,
         createdBy: 'CLINIC_STAFF',
+        visitNumber: slot.visit_number,
       });
 
       return { appointmentId: appointment.id, status: 'CONFIRMED' as const };

@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetUserSummaryUseCase } from '../../identity-auth/application/get-user-summary.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 import { MEDIA_CONSTANTS } from '../../../shared/config/constants';
@@ -36,6 +37,7 @@ export class GetLabOrderUseCase {
     @Inject(GetPrescriptionSummaryUseCase) private readonly getPrescriptionSummary: GetPrescriptionSummaryUseCase,
     @Inject(GetCustodyEventsUseCase) private readonly getCustodyEvents: GetCustodyEventsUseCase,
     @Inject(MEDIA_STORAGE) private readonly mediaStorage: MediaStoragePort,
+    @Inject(GetOrderPatientNamesUseCase) private readonly orderPatientNames: GetOrderPatientNamesUseCase,
   ) {}
 
   async execute(labOrderId: string, actor: AccessTokenPayload): Promise<LabOrderDetail> {
@@ -60,7 +62,7 @@ export class GetLabOrderUseCase {
       throw new NotFoundError('LabOrder', labOrderId);
     }
 
-    const [patient, prescription, items, results, notes, custodyByOrder, labNames] = await Promise.all([
+    const [patient, prescription, items, results, notes, custodyByOrder, labNames, bookedForNames] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       order.prescription_id ? this.getPrescriptionSummary.execute(this.prisma, order.prescription_id) : Promise.resolve(null),
       this.labOrderItems.findByOrderId(this.prisma, order.id),
@@ -68,6 +70,7 @@ export class GetLabOrderUseCase {
       this.labOrderNotes.findByOrderId(this.prisma, order.id),
       this.getCustodyEvents.executeForOrders(this.prisma, [order.id]),
       this.labOrders.findBrandNamesByBranchIds(this.prisma, [order.lab_branch_id]),
+      this.orderPatientNames.execute(this.prisma, [order]),
     ]);
     if (!patient) {
       // FK-guaranteed to exist — a miss here means data corruption, not a legitimate 404.
@@ -93,6 +96,6 @@ export class GetLabOrderUseCase {
       r.file_url ? { ...r, file_url: this.mediaStorage.getSignedUrl(r.file_url, MEDIA_CONSTANTS.SIGNED_URL_TTL_SECONDS) } : r,
     );
 
-    return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null);
+    return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null, bookedForNames.get(order.id) ?? null);
   }
 }

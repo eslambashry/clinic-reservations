@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PharmacyOrder, PharmacyOrderStatus } from '@prisma/client';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetUserSummaryUseCase } from '../../identity-auth/application/get-user-summary.use-case';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
@@ -56,6 +57,7 @@ export class ListPharmacyOrdersUseCase {
     @Inject(GetUserSummaryUseCase) private readonly getUserSummary: GetUserSummaryUseCase,
     @Inject(GetPrescriptionSummaryUseCase) private readonly getPrescriptionSummary: GetPrescriptionSummaryUseCase,
     @Inject(ResolveDoctorScopeUseCase) private readonly resolveDoctorScope: ResolveDoctorScopeUseCase,
+    @Inject(GetOrderPatientNamesUseCase) private readonly orderPatientNames: GetOrderPatientNamesUseCase,
   ) {}
 
   async execute(input: ListPharmacyOrdersInput, actor: AccessTokenPayload): Promise<ListPharmacyOrdersResult> {
@@ -90,11 +92,12 @@ export class ListPharmacyOrdersUseCase {
     const unassignedIds = canSeeRoutedNames
       ? pageRows.filter((order) => !order.pharmacy_branch_id).map((order) => order.id)
       : [];
-    const [pharmacyNames, routedPharmacyNames] = await Promise.all([
+    const [pharmacyNames, routedPharmacyNames, bookedForNames] = await Promise.all([
       this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, pageRows.map((order) => order.pharmacy_branch_id)),
       unassignedIds.length
         ? this.pharmacyOrders.findSingleRoutedNamesByOrderIds(this.prisma, unassignedIds)
         : Promise.resolve(new Map<string, string>()),
+      this.orderPatientNames.execute(this.prisma, pageRows),
     ]);
     const orders = await Promise.all(pageRows.map((order) =>
       this.enrich(
@@ -103,6 +106,7 @@ export class ListPharmacyOrdersUseCase {
         routedPharmacyNames.get(order.id) ?? null,
         actor.contextType === 'PHARMACY_STAFF' && !order.pharmacy_branch_id &&
           (order.status === 'REJECTED' || order.status === 'CANCELLED'),
+        bookedForNames.get(order.id) ?? null,
       ),
     ));
 
@@ -112,7 +116,7 @@ export class ListPharmacyOrdersUseCase {
     };
   }
 
-  private async enrich(order: PharmacyOrder, pharmacyName: string | null, routedPharmacyName: string | null, branchHistoryOnly: boolean): Promise<PharmacyOrderDetail> {
+  private async enrich(order: PharmacyOrder, pharmacyName: string | null, routedPharmacyName: string | null, branchHistoryOnly: boolean, bookedForName: string | null): Promise<PharmacyOrderDetail> {
     const [patient, prescription] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
@@ -128,6 +132,6 @@ export class ListPharmacyOrdersUseCase {
       doctorName = doctor ? [doctor.firstName, doctor.lastName].filter(Boolean).join(' ') || null : null;
     }
 
-    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName, routedPharmacyName, branchHistoryOnly);
+    return buildPharmacyOrderDetail(order, patient, prescription, doctorName, pharmacyName, routedPharmacyName, branchHistoryOnly, bookedForName);
   }
 }

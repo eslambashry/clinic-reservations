@@ -59,6 +59,18 @@ export class PrescriptionRepository {
     return db.prescription.findUnique({ where: { id } });
   }
 
+  /** prescription id -> the visit it was written in; prescriptions with no visit are absent. */
+  async findAppointmentIds(db: Prisma.TransactionClient, ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const rows = await db.prescription.findMany({
+      where: { id: { in: ids }, appointment_id: { not: null } },
+      select: { id: true, appointment_id: true },
+    });
+    return new Map(rows.flatMap((row) => (row.appointment_id ? [[row.id, row.appointment_id] as const] : [])));
+  }
+
   /** Serialize prescription reviews and order creation, including decisions that do not change status/version. */
   async lockForReview(db: Prisma.TransactionClient, id: string): Promise<void> {
     await db.$queryRaw`SELECT id FROM prescriptions WHERE id = ${id}::uuid FOR UPDATE`;

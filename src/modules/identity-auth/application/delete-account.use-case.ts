@@ -80,11 +80,22 @@ export class DeleteAccountUseCase {
             email: null,
             first_name: null,
             last_name: null,
+            residence_governorate: null,
+            residence_city: null,
+            residence_area: null,
             password_hash: null,
             status: 'SUSPENDED',
             deleted_at: now,
           },
         });
+        // People this account booked for (File 12 Part 61). The name is replaced,
+        // not cleared: a NULL name would turn those visits into the account holder's own.
+        const bookedForScrub = {
+          where: { patient_id: userId, booked_for_name: { not: null } },
+          data: { booked_for_name: 'حساب محذوف', booked_for_phone: null, booked_for_governorate: null, booked_for_city: null, booked_for_area: null },
+        };
+        await tx.appointment.updateMany(bookedForScrub);
+        await tx.appointmentHold.updateMany(bookedForScrub);
         if (doctor) {
           await tx.doctor.update({
             where: { id: doctor.id },

@@ -39,6 +39,9 @@ export class DoctorPatientMedicalHistoryService {
         const appointment = await tx.appointment.findFirst({
           where: {
             patient_id: patientId,
+            // A visit booked for someone else is no relationship with the
+            // account holder: their record stays closed (File 12 Part 61).
+            booked_for_name: null,
             status: { in: ['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'] },
             patient: { deleted_at: null, status: 'ACTIVE' },
             affiliation: { doctor: {

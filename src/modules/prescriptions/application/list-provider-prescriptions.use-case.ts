@@ -5,6 +5,7 @@ import { ForbiddenError } from '../../../shared/core/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../../shared/core/pagination/cursor.util';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
+import { GetBookedForNamesUseCase } from '../../scheduling-appointments/application/get-booked-for-names.use-case';
 import { ListProviderPrescriptionsParams, PrescriptionRepository } from '../infrastructure/prescription.repository';
 
 export interface ListProviderPrescriptionsInput {
@@ -23,6 +24,8 @@ export interface ProviderPrescriptionSummary {
   createdByRole: string | null;
   decidedByUserId: string | null;
   appointmentId: string | null;
+  /** Set when the visit was booked for someone else (File 12 Part 61). */
+  bookedForName: string | null;
 }
 
 @Injectable()
@@ -31,6 +34,7 @@ export class ListProviderPrescriptionsUseCase {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(PrescriptionRepository) private readonly prescriptions: PrescriptionRepository,
     @Inject(ResolveDoctorScopeUseCase) private readonly resolveDoctorScope: ResolveDoctorScopeUseCase,
+    @Inject(GetBookedForNamesUseCase) private readonly bookedForNames: GetBookedForNamesUseCase,
   ) {}
 
   async execute(input: ListProviderPrescriptionsInput, actor: AccessTokenPayload): Promise<{ prescriptions: ProviderPrescriptionSummary[]; nextCursor: string | null }> {
@@ -50,6 +54,7 @@ export class ListProviderPrescriptionsUseCase {
     const hasMore = rows.length > limit;
     const page = hasMore ? rows.slice(0, limit) : rows;
     const last = page.at(-1);
+    const names = await this.bookedForNames.execute(this.prisma, page.flatMap((row) => row.appointment_id ?? []));
     return {
       prescriptions: page.map((row) => ({
         id: row.id,
@@ -61,6 +66,7 @@ export class ListProviderPrescriptionsUseCase {
         createdByRole: row.created_by_role,
         decidedByUserId: row.decided_by_user_id,
         appointmentId: row.appointment_id,
+        bookedForName: (row.appointment_id && names.get(row.appointment_id)) || null,
       })),
       nextCursor: hasMore && last ? encodeCursor({ createdAt: last.created_at.toISOString(), id: last.id }) : null,
     };

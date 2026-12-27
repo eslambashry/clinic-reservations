@@ -28,4 +28,11 @@ describe('UpdateCurrentUserUseCase', () => {
     await useCase.execute({ ...input, email: 'first@example.com' });
     expect(updateUserProfile.execute).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ email: 'first@example.com' }));
   });
+
+  it('saves a residence on its own without touching the name', async () => {
+    const { updateUserProfile, useCase } = setup('old@example.com');
+    const residence = { governorate: 'DAK', city: 'ميت غمر' };
+    await useCase.execute({ ...input, residence });
+    expect(updateUserProfile.execute).toHaveBeenCalledWith(expect.anything(), { userId: 'user-1', firstName: undefined, lastName: undefined, email: undefined, residence });
+  });
 });

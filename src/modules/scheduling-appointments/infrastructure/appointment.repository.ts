@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Appointment, AppointmentStatus, Prisma, VisitStatus } from '@prisma/client';
+import { BookedForColumns } from '../domain/booked-for';
 import { updateWithOptimisticLock } from '../../../shared/kernel/prisma/optimistic-lock';
 
 export interface NewAppointment {
@@ -14,10 +15,12 @@ export interface NewAppointment {
   paymentIntentId?: string;
   /** Consult fee minus what was paid online; omitted for pay-at-clinic. Tracking only. */
   remainingBalance?: string;
+  /** Who the visit is for when it is not the account holder (File 12 Part 61). */
+  bookedFor?: BookedForColumns;
 }
 
 const WITH_SLOT_TIMES = {
-  slot: { select: { start_at: true, end_at: true } },
+  slot: { select: { start_at: true, end_at: true, visit_number: true } },
   // The patient's own payment breakdown (what's due, what they already paid,
   // what's left for the clinic to collect) — safe to expose on the patient
   // surface unlike `WITH_DOCTOR_VIEW`'s `patient` include, since it is the
@@ -61,8 +64,18 @@ export type AppointmentWithSlotTimes = Prisma.AppointmentGetPayload<{ include: t
  * paid and what is left to collect at the clinic.
  */
 const WITH_DOCTOR_VIEW = {
-  slot: { select: { start_at: true, end_at: true } },
-  patient: { select: { id: true, first_name: true, last_name: true, phone: true } },
+  slot: { select: { start_at: true, end_at: true, visit_number: true } },
+  patient: {
+    select: {
+      id: true,
+      first_name: true,
+      last_name: true,
+      phone: true,
+      residence_governorate: true,
+      residence_city: true,
+      residence_area: true,
+    },
+  },
   payment_intent: { select: { method: true, amount: true, full_amount: true, currency: true, refunds: { select: { amount: true, status: true } } } },
   affiliation: {
     select: {
@@ -149,6 +162,7 @@ export class AppointmentRepository {
         rescheduled_from_appointment_id: input.rescheduledFromAppointmentId,
         payment_intent_id: input.paymentIntentId,
         remaining_balance: input.remainingBalance,
+        ...input.bookedFor,
       },
     });
   }
@@ -258,15 +272,33 @@ export class AppointmentRepository {
    * always server-resolved from the caller's JWT via
    * `ResolveDoctorScopeUseCase`, never client-supplied.
    */
-  async existsForPatientAndAffiliations(db: Prisma.TransactionClient, patientId: string, affiliationIds: string[]): Promise<boolean> {
+  async existsForPatientAndAffiliations(
+    db: Prisma.TransactionClient,
+    patientId: string,
+    affiliationIds: string[],
+    /** Only visits of the account holder themself, not ones they booked for someone else (File 12 Part 61). */
+    ownVisitsOnly = false,
+  ): Promise<boolean> {
     if (affiliationIds.length === 0) {
       return false;
     }
     const match = await db.appointment.findFirst({
-      where: { patient_id: patientId, doctor_clinic_affiliation_id: { in: affiliationIds } },
+      where: { patient_id: patientId, doctor_clinic_affiliation_id: { in: affiliationIds }, ...(ownVisitsOnly && { booked_for_name: null }) },
       select: { id: true },
     });
     return match !== null;
+  }
+
+  /** appointment id -> the name of the person it was booked for; the account holder's own visits are absent. */
+  async findBookedForNames(db: Prisma.TransactionClient, appointmentIds: string[]): Promise<Map<string, string>> {
+    if (appointmentIds.length === 0) {
+      return new Map();
+    }
+    const rows = await db.appointment.findMany({
+      where: { id: { in: appointmentIds }, booked_for_name: { not: null } },
+      select: { id: true, booked_for_name: true },
+    });
+    return new Map(rows.flatMap((row) => (row.booked_for_name ? [[row.id, row.booked_for_name] as const] : [])));
   }
 
   /**

@@ -25,8 +25,9 @@ function setup() {
   const getActiveRoleMembership = { execute: jest.fn() };
   const getUserSummary = { execute: jest.fn() };
   const audit = { listByResource: jest.fn() };
-  const useCase = new ListLabAuditUseCase(prisma, labOrders as any, getActiveRoleMembership as any, getUserSummary as any, audit as any);
-  return { labOrders, getActiveRoleMembership, getUserSummary, audit, useCase };
+  const orderPatientNames = { execute: jest.fn().mockResolvedValue(new Map()) };
+  const useCase = new ListLabAuditUseCase(prisma, labOrders as any, getActiveRoleMembership as any, getUserSummary as any, audit as any, orderPatientNames as any);
+  return { orderPatientNames, labOrders, getActiveRoleMembership, getUserSummary, audit, useCase };
 }
 
 describe('ListLabAuditUseCase', () => {

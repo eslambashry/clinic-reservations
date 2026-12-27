@@ -62,7 +62,7 @@ describe('Doctor medical history care boundary', () => {
     await expect(service.update(doctor, patient, identity.id, 1, note)).rejects.toMatchObject({ httpStatus: 404 });
     await expect(service.remove(doctor, patient, identity.id, 1)).rejects.toMatchObject({ httpStatus: 404 });
     expect(tx.appointment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      patient_id: patient, status: { in: ['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'] },
+      patient_id: patient, booked_for_name: null, status: { in: ['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'] },
       patient: { deleted_at: null, status: 'ACTIVE' }, affiliation: { doctor: {
         user_id: doctor.sub, status: 'VERIFIED', deleted_at: null, user: { deleted_at: null, status: 'ACTIVE' },
       } },

@@ -58,7 +58,7 @@ export class UserRepository {
   updateProfile(
     db: Prisma.TransactionClient,
     id: string,
-    input: { firstName?: string; lastName?: string; email?: string },
+    input: { firstName?: string; lastName?: string; email?: string; residence?: { governorate: string; city: string; area?: string } },
   ): Promise<User> {
     return db.user.update({
       where: { id },
@@ -66,6 +66,12 @@ export class UserRepository {
         ...(input.firstName !== undefined && { first_name: input.firstName }),
         ...(input.lastName !== undefined && { last_name: input.lastName }),
         ...(input.email !== undefined && { email: input.email }),
+        // Replaced whole: a new city must not keep the previous city's village.
+        ...(input.residence !== undefined && {
+          residence_governorate: input.residence.governorate,
+          residence_city: input.residence.city,
+          residence_area: input.residence.area || null,
+        }),
       },
     });
   }

@@ -8,6 +8,11 @@ model User {
   /// store one.
   first_name           String?
   last_name            String?
+  /// File 12 Part 61: where the person lives, as they typed it. Shown to the
+  /// doctor of a booked visit. The governorate is a picker code (`CAI`, `DAK`...).
+  residence_governorate String?
+  residence_city       String?
+  residence_area       String?
   password_hash        String?
   password_updated_at  DateTime?  @db.Timestamptz(6)
   status               UserStatus @default(ACTIVE)

@@ -112,7 +112,7 @@ describe('Doctor-initiated appointment actions', () => {
   });
 
   describe('reschedule', () => {
-    const newSlot = { id: 'new-slot', doctor_clinic_affiliation_id: 'aff-1', status: 'OPEN' };
+    const newSlot = { id: 'new-slot', doctor_clinic_affiliation_id: 'aff-1', status: 'OPEN', visit_number: 9 };
 
     function setup(scope: unknown = doctorScope) {
       const tx = {} as any;
@@ -173,6 +173,7 @@ describe('Doctor-initiated appointment actions', () => {
         status: 'CONFIRMED',
         appointmentId: 'appointment-2',
         slotId: 'new-slot',
+        visitNumber: 9,
         previousAppointmentId: 'appointment-1',
       });
     });
@@ -225,7 +226,7 @@ describe('Doctor-initiated appointment actions', () => {
     afterEach(() => jest.useRealTimers());
     const assistantScope = { kind: 'CLINIC_STAFF', doctorId: 'doctor-1', affiliationIds: ['aff-1'] };
     const assistantActor = { ...doctorActor, sub: 'assistant-user-1', roleCode: 'CLINIC_STAFF', contextType: 'CLINIC_STAFF' };
-    const newSlot = { id: 'new-slot', doctor_clinic_affiliation_id: 'aff-1', status: 'OPEN' };
+    const newSlot = { id: 'new-slot', doctor_clinic_affiliation_id: 'aff-1', status: 'OPEN', visit_number: 9 };
 
     function rescheduleUseCase(scope: unknown, row: unknown = appointment) {
       const appointments = {
@@ -274,7 +275,12 @@ describe('Doctor-initiated appointment actions', () => {
       await useCase.execute('appointment-1', { newSlotId: 'new-slot' }, who);
 
       expect(outbox.emit.mock.calls.map((call: unknown[]) => call[1])).toEqual(expected);
-      expect(outbox.emit).toHaveBeenCalledWith(expect.anything(), 'AppointmentRescheduledForPatient', { appointmentId: 'appointment-2', patientId: 'patient-1' });
+      expect(outbox.emit).toHaveBeenCalledWith(expect.anything(), 'AppointmentRescheduledForPatient', {
+        appointmentId: 'appointment-2',
+        patientId: 'patient-1',
+        // The number of the new time, not the one the patient had.
+        visitNumber: 9,
+      });
       expect(audit.record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ action: 'scheduling_appointments.appointment.reschedule_by_provider' }));
     });
 

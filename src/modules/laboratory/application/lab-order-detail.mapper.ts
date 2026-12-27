@@ -37,6 +37,12 @@ export interface LabOrderDetail {
   labName: string | null;
   origin: 'PATIENT' | 'PROVIDER';
   patient: { id: string; firstName: string | null; lastName: string | null; phoneMasked: string };
+  /**
+   * Set when the order came out of a visit booked for someone else (File 12 Part 61):
+   * `patient.firstName` then already carries this name, while `patient.id` and the
+   * masked phone stay the account holder's.
+   */
+  bookedForName: string | null;
   items: LabOrderItemDetail[];
   quote: {
     totalPrice: string;
@@ -87,6 +93,7 @@ export function buildLabOrderDetail(
   custodyEvents: CustodyEventDetail[],
   notes: NoteDetail[],
   labName: string | null = null,
+  bookedForName: string | null = null,
 ): LabOrderDetail {
   return {
     id: order.id,
@@ -97,7 +104,13 @@ export function buildLabOrderDetail(
     branchId: order.lab_branch_id,
     labName,
     origin: order.doctor_id ? 'PROVIDER' : 'PATIENT',
-    patient: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, phoneMasked: patient.phoneMasked },
+    patient: {
+      id: patient.id,
+      firstName: bookedForName ?? patient.firstName,
+      lastName: bookedForName ? null : patient.lastName,
+      phoneMasked: patient.phoneMasked,
+    },
+    bookedForName,
     items: items.map((item) => ({
       id: item.id,
       testName: item.test_name,

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetUserSummaryUseCase } from '../../identity-auth/application/get-user-summary.use-case';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
@@ -33,6 +34,7 @@ export class GetPharmacyOrderUseCase {
     @Inject(GetUserSummaryUseCase) private readonly getUserSummary: GetUserSummaryUseCase,
     @Inject(GetPrescriptionSummaryUseCase) private readonly getPrescriptionSummary: GetPrescriptionSummaryUseCase,
     @Inject(ResolveDoctorScopeUseCase) private readonly resolveDoctorScope: ResolveDoctorScopeUseCase,
+    @Inject(GetOrderPatientNamesUseCase) private readonly orderPatientNames: GetOrderPatientNamesUseCase,
   ) {}
 
   async execute(pharmacyOrderId: string, actor: AccessTokenPayload): Promise<PharmacyOrderDetail> {
@@ -68,13 +70,14 @@ export class GetPharmacyOrderUseCase {
       throw new NotFoundError('PharmacyOrder', pharmacyOrderId);
     }
 
-    const [patient, prescription, pharmacyNames, routedPharmacyNames] = await Promise.all([
+    const [patient, prescription, pharmacyNames, routedPharmacyNames, bookedForNames] = await Promise.all([
       this.getUserSummary.execute(this.prisma, order.patient_id),
       this.getPrescriptionSummary.execute(this.prisma, order.prescription_id),
       this.pharmacyOrders.findBrandNamesByBranchIds(this.prisma, [order.pharmacy_branch_id]),
       (isOwner || isOriginatingProvider) && !order.pharmacy_branch_id
         ? this.pharmacyOrders.findSingleRoutedNamesByOrderIds(this.prisma, [order.id])
         : Promise.resolve(new Map<string, string>()),
+      this.orderPatientNames.execute(this.prisma, [order]),
     ]);
     if (!patient || !prescription) {
       // Both rows are FK-guaranteed to exist by the time an order exists — a
@@ -90,6 +93,6 @@ export class GetPharmacyOrderUseCase {
 
     const pharmacyName = order.pharmacy_branch_id ? pharmacyNames.get(order.pharmacy_branch_id) ?? null : null;
     const visibleOrder = branchHistoryOnly && order.status === 'RECEIVED' ? { ...order, status: 'REJECTED' as const } : order;
-    return buildPharmacyOrderDetail(visibleOrder, patient, prescription, doctorName, pharmacyName, routedPharmacyNames.get(order.id) ?? null, branchHistoryOnly);
+    return buildPharmacyOrderDetail(visibleOrder, patient, prescription, doctorName, pharmacyName, routedPharmacyNames.get(order.id) ?? null, branchHistoryOnly, bookedForNames.get(order.id) ?? null);
   }
 }

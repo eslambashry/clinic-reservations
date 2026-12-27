@@ -4,6 +4,8 @@ import { AppointmentSlot, Prisma } from '@prisma/client';
 export interface NewSlot {
   startAt: Date;
   endAt: Date;
+  /** Position in the branch-local day, 1 for the first (File 12 Part 62). */
+  visitNumber: number;
 }
 
 @Injectable()
@@ -19,6 +21,7 @@ export class AppointmentSlotRepository {
         doctor_clinic_affiliation_id: affiliationId,
         start_at: slot.startAt,
         end_at: slot.endAt,
+        visit_number: slot.visitNumber,
         status: 'OPEN',
       })),
       skipDuplicates: true,

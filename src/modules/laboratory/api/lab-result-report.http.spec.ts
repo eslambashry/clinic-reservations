@@ -12,6 +12,7 @@ import { IdempotencyInterceptor } from '../../../shared/core/idempotency/idempot
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { MEDIA_STORAGE } from '../../../shared/kernel/storage/media-storage.port';
 import type { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetCustodyEventsUseCase } from '../application/get-custody-events.use-case';
 import { GetLabOrderUseCase } from '../application/get-lab-order.use-case';
 import { ListLabOrdersUseCase } from '../application/list-lab-orders.use-case';
@@ -92,6 +93,7 @@ describe('Lab reports over multipart HTTP (synthetic)', () => {
       }],
       [GetActiveRoleMembershipUseCase, { execute: (sub: string) => ({ contextId: sub === staffId ? branchId : 'unrelated' }) }],
       [GetUserSummaryUseCase, { execute: jest.fn().mockResolvedValue({ id: patientId, firstName: 'Synthetic', lastName: null, phoneMasked: '***' }) }],
+      [GetOrderPatientNamesUseCase, { execute: jest.fn().mockResolvedValue(new Map()) }],
       [GetCustodyEventsUseCase, { executeForOrders: jest.fn().mockResolvedValue(new Map()) }],
       [AuditService, { record: jest.fn() }],
       [OutboxService, outbox],

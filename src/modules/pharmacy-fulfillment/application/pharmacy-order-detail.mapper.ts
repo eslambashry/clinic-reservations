@@ -13,6 +13,12 @@ export interface PharmacyOrderDetail {
   createdAt: string;
   updatedAt: string;
   patient: { id: string; firstName: string | null; lastName: string | null; phoneMasked: string };
+  /**
+   * Set when the order came out of a visit booked for someone else (File 12 Part 61):
+   * `patient.firstName` then already carries this name, while `patient.id` and the
+   * masked phone stay the account holder's.
+   */
+  bookedForName: string | null;
   prescription: {
     id: string;
     source: string;
@@ -44,6 +50,7 @@ export function buildPharmacyOrderDetail(
   pharmacyName: string | null = null,
   routedPharmacyName: string | null = null,
   branchHistoryOnly = false,
+  bookedForName: string | null = null,
 ): PharmacyOrderDetail {
   return {
     id: order.id,
@@ -53,7 +60,13 @@ export function buildPharmacyOrderDetail(
     fulfillmentType: order.fulfillment_type,
     createdAt: order.created_at.toISOString(),
     updatedAt: order.updated_at.toISOString(),
-    patient: { id: patient.id, firstName: patient.firstName, lastName: patient.lastName, phoneMasked: patient.phoneMasked },
+    patient: {
+      id: patient.id,
+      firstName: bookedForName ?? patient.firstName,
+      lastName: bookedForName ? null : patient.lastName,
+      phoneMasked: patient.phoneMasked,
+    },
+    bookedForName,
     prescription: {
       id: prescription.id,
       source: prescription.source,

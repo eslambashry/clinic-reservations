@@ -144,5 +144,47 @@ describe('CreateHoldUseCase', () => {
       expect(slots.markHeld).not.toHaveBeenCalled();
     });
   });
-});
 
+  describe('booking for someone else (File 12 Part 61)', () => {
+    const bookedFor = { fullName: 'فاطمة أحمد', phone: '+201001234567', residence: { governorate: 'DAK', city: 'ميت غمر', area: 'دنديط' } };
+
+    function ready() {
+      const ctx = setup();
+      ctx.slots.findById.mockResolvedValue(slot);
+      ctx.slots.markHeld.mockResolvedValue(true);
+      ctx.holds.create.mockResolvedValue({ id: 'hold-1' });
+      return ctx;
+    }
+
+    it('stores the person on the hold while the account holder stays its owner', async () => {
+      const { tx, holds, outbox, useCase } = ready();
+      await useCase.execute({ ...input, bookedFor }, actor);
+
+      expect(holds.create).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          patientId: 'patient-1',
+          bookedFor: {
+            booked_for_name: 'فاطمة أحمد',
+            booked_for_phone: '+201001234567',
+            booked_for_governorate: 'DAK',
+            booked_for_city: 'ميت غمر',
+            booked_for_area: 'دنديط',
+          },
+        }),
+      );
+      expect(JSON.stringify(outbox.emit.mock.calls)).not.toContain('فاطمة');
+    });
+
+    it('writes nothing about another person for an own booking', async () => {
+      const { holds, useCase } = ready();
+      await useCase.execute(input, actor);
+      expect(holds.create.mock.calls[0][1]).not.toHaveProperty('bookedFor');
+    });
+
+    it('still refuses another account as the owner', async () => {
+      const { useCase } = ready();
+      await expect(useCase.execute({ ...input, patientId: 'someone-else', bookedFor }, actor)).rejects.toMatchObject({ code: 'RESOURCE_NOT_OWNED' });
+    });
+  });
+});

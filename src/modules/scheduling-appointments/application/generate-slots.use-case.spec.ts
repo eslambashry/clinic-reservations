@@ -85,6 +85,31 @@ describe('GenerateSlotsUseCase', () => {
     expect(result).toEqual({ affiliationsProcessed: 1, slotsCreated: 0 });
   });
 
+  it('numbers each day from 1 by time, across shifts and whatever order the templates come in', async () => {
+    const { scheduleTemplates, appointmentSlots, listSchedulableAffiliations, useCase } = setup();
+    scheduleTemplates.findDistinctAffiliationIds.mockResolvedValue(['aff-1']);
+    listSchedulableAffiliations.execute.mockResolvedValue([{ affiliationId: 'aff-1', timezone: 'Africa/Cairo' }]);
+    scheduleTemplates.findByAffiliationId.mockResolvedValue(
+      [1, 2, 3, 4, 5, 6, 7].flatMap((weekday) => [
+        template({ weekday, start_time: '22:00', end_time: '23:59' }),
+        template({ weekday, start_time: '09:00', end_time: '10:00' }),
+      ]),
+    );
+    appointmentSlots.createMany.mockResolvedValue(0);
+
+    await useCase.execute();
+
+    const slots = appointmentSlots.createMany.mock.calls[0][2] as { startAt: Date; visitNumber: number }[];
+    const cairoDay = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(date);
+    const days = new Map<string, typeof slots>();
+    for (const slot of slots) days.set(cairoDay(slot.startAt), [...(days.get(cairoDay(slot.startAt)) ?? []), slot]);
+    expect(days.size).toBeGreaterThan(1);
+    for (const day of days.values()) {
+      const byTime = [...day].sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+      expect(byTime.map((slot) => slot.visitNumber)).toEqual(byTime.map((_, index) => index + 1));
+    }
+  });
+
   it('never generates a second cadence for a day that already has any slot, even after the template changed', async () => {
     const { scheduleTemplates, appointmentSlots, listSchedulableAffiliations, useCase } = setup();
     scheduleTemplates.findDistinctAffiliationIds.mockResolvedValue(['aff-1']);

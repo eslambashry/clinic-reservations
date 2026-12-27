@@ -14,7 +14,8 @@ describe('DeleteAccountUseCase', () => {
         updateMany: jest.fn(),
       },
       doctor: { findUnique: jest.fn().mockResolvedValue(over.doctor ?? null), update: jest.fn() },
-      appointment: { count: jest.fn().mockResolvedValue(over.open ?? 0) },
+      appointment: { count: jest.fn().mockResolvedValue(over.open ?? 0), updateMany: jest.fn() },
+      appointmentHold: { updateMany: jest.fn() },
       wallet: { findUnique: jest.fn().mockResolvedValue('wallet' in over ? over.wallet : null) },
       withdrawalRequest: { count: jest.fn().mockResolvedValue(over.pendingWithdrawals ?? 0) },
       notificationPreference: { deleteMany: jest.fn() },
@@ -38,6 +39,19 @@ describe('DeleteAccountUseCase', () => {
     expect(refreshTokens.revokeAllActiveForUser).toHaveBeenCalledWith(tx, 'u1');
     expect(devices.deleteAllForUser).toHaveBeenCalledWith(tx, 'u1');
     expect(tx.doctor.update).not.toHaveBeenCalled();
+  });
+
+  it('scrubs the residence and the people booked for, without turning those visits into own visits', async () => {
+    const { tx, useCase } = setup();
+    await useCase.execute('u1');
+
+    expect(tx.user.update.mock.calls[0][0].data).toMatchObject({ residence_governorate: null, residence_city: null, residence_area: null });
+    for (const model of [tx.appointment, tx.appointmentHold]) {
+      expect(model.updateMany).toHaveBeenCalledWith({
+        where: { patient_id: 'u1', booked_for_name: { not: null } },
+        data: { booked_for_name: 'حساب محذوف', booked_for_phone: null, booked_for_governorate: null, booked_for_city: null, booked_for_area: null },
+      });
+    }
   });
 
   it('also soft-deletes the doctor profile and checks the doctor\'s appointments', async () => {

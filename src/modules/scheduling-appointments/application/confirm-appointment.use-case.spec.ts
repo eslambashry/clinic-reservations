@@ -52,6 +52,15 @@ describe('ConfirmAppointmentUseCase', () => {
     return s;
   }
 
+  it('carries the person the hold was made for onto the appointment', async () => {
+    const bookedFor = { booked_for_name: 'فاطمة أحمد', booked_for_phone: '+201001234567', booked_for_governorate: 'DAK', booked_for_city: 'ميت غمر', booked_for_area: null };
+    const { appointments, useCase } = arrange({ ...hold, ...bookedFor });
+
+    await useCase.execute('hold-1', wallet, actor);
+
+    expect(appointments.create.mock.calls[0][1]).toMatchObject({ patientId: 'patient-1', bookedFor });
+  });
+
   it('rejects ONLINE payment (card goes through /payments), before touching the database', async () => {
     const { prisma, useCase } = setup();
 

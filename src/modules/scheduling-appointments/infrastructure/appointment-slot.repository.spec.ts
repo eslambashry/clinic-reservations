@@ -19,9 +19,9 @@ describe('AppointmentSlotRepository', () => {
 
   it('createMany inserts OPEN slots with skipDuplicates', async () => {
     const m = mk();
-    await expect(repo.createMany({ appointmentSlot: m } as any, 'a', [{ startAt: a, endAt: b }])).resolves.toBe(2);
+    await expect(repo.createMany({ appointmentSlot: m } as any, 'a', [{ startAt: a, endAt: b, visitNumber: 3 }])).resolves.toBe(2);
     expect(m.createMany).toHaveBeenCalledWith({
-      data: [{ doctor_clinic_affiliation_id: 'a', start_at: a, end_at: b, status: 'OPEN' }],
+      data: [{ doctor_clinic_affiliation_id: 'a', start_at: a, end_at: b, visit_number: 3, status: 'OPEN' }],
       skipDuplicates: true,
     });
   });

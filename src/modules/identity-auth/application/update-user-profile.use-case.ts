@@ -7,6 +7,7 @@ export interface UpdateUserProfileInput {
   firstName?: string;
   lastName?: string;
   email?: string;
+  residence?: { governorate: string; city: string; area?: string };
 }
 
 /**
@@ -26,7 +27,7 @@ export class UpdateUserProfileUseCase {
 
   async execute(tx: Prisma.TransactionClient, input: UpdateUserProfileInput): Promise<void> {
     const { userId, ...fields } = input;
-    if (fields.firstName === undefined && fields.lastName === undefined && fields.email === undefined) {
+    if (fields.firstName === undefined && fields.lastName === undefined && fields.email === undefined && fields.residence === undefined) {
       return;
     }
 
@@ -36,7 +37,7 @@ export class UpdateUserProfileUseCase {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && fields.email !== undefined) {
         const withoutEmail = { ...fields };
         delete withoutEmail.email;
-        if (withoutEmail.firstName !== undefined || withoutEmail.lastName !== undefined) {
+        if (withoutEmail.firstName !== undefined || withoutEmail.lastName !== undefined || withoutEmail.residence !== undefined) {
           await this.users.updateProfile(tx, userId, withoutEmail);
         }
         return;

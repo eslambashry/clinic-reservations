@@ -1,5 +1,8 @@
 import { AppointmentStatus, PaymentMethod, VisitStatus } from '@prisma/client';
 // import { computeRemainingBalance } from '../../payments/domain/payment-money.rules'; (used only by the disabled block below)
+import { Residence, toResidence } from '../../../shared/core/residence/residence';
+import { BookedFor, toBookedFor } from '../domain/booked-for';
+import { visitNumberOf } from '../domain/visit-number';
 import { AppointmentWithDoctorView } from '../infrastructure/appointment.repository';
 
 /**
@@ -49,6 +52,8 @@ export interface DoctorAppointmentSummary {
   status: AppointmentStatus;
   visitStatus: VisitStatus;
   version: number;
+  /** The patient's number at the clinic that day; `null` when the appointment no longer holds its slot (File 12 Part 62). */
+  visitNumber: number | null;
   slotId: string;
   startAt: Date;
   endAt: Date;
@@ -61,9 +66,14 @@ export interface DoctorAppointmentSummary {
   clinicCity: string;
   /** IANA zone of the owning branch — `startAt`/`endAt` stay UTC ISO-8601 (File 11 Part 04). */
   ianaTimezone: string;
+  /** The account holder. When `bookedFor` is set they booked the visit but are not the person being examined. */
   patientId: string;
   patientName: string;
   patientPhone: string;
+  /** Where the account holder lives, as they entered it. `null` when unknown, and always `null` when `bookedFor` is set. */
+  patientResidence: Residence | null;
+  /** The person being examined when it is not the account holder (File 12 Part 61). */
+  bookedFor: BookedFor | null;
   cancelledReason: string | null;
   cancelledBy: string | null;
   rescheduledFromAppointmentId: string | null;
@@ -151,12 +161,15 @@ function summarizeRefund(
 
 export function toDoctorAppointmentSummary(appointment: AppointmentWithDoctorView): DoctorAppointmentSummary {
   const branch = appointment.affiliation.clinic_branch;
+  const bookedFor = toBookedFor(appointment);
+  const { patient } = appointment;
   return {
     appointmentId: appointment.id,
     status: appointment.status,
     visitStatus: appointment.visit_status,
     version: appointment.version,
     slotId: appointment.slot_id,
+    visitNumber: visitNumberOf(appointment),
     startAt: appointment.slot.start_at,
     endAt: appointment.slot.end_at,
     doctorClinicAffiliationId: appointment.doctor_clinic_affiliation_id,
@@ -170,6 +183,8 @@ export function toDoctorAppointmentSummary(appointment: AppointmentWithDoctorVie
     patientId: appointment.patient.id,
     patientName: fullName(appointment.patient),
     patientPhone: appointment.patient.phone,
+    patientResidence: bookedFor ? null : toResidence(patient.residence_governorate, patient.residence_city, patient.residence_area),
+    bookedFor,
     cancelledReason: appointment.cancelled_reason,
     cancelledBy: appointment.cancelled_by,
     rescheduledFromAppointmentId: appointment.rescheduled_from_appointment_id,

@@ -18,8 +18,9 @@ function setup() {
   const userSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const rxSummary = { execute: jest.fn().mockResolvedValue(prescription) };
   const scope = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doc' }) };
-  const useCase = new ListPharmacyOrdersUseCase({} as any, pharmacyOrders as any, membership as any, userSummary as any, rxSummary as any, scope as any);
-  return { pharmacyOrders, membership, userSummary, rxSummary, scope, useCase };
+  const orderPatientNames = { execute: jest.fn().mockResolvedValue(new Map()) };
+  const useCase = new ListPharmacyOrdersUseCase({} as any, pharmacyOrders as any, membership as any, userSummary as any, rxSummary as any, scope as any, orderPatientNames as any);
+  return { orderPatientNames, pharmacyOrders, membership, userSummary, rxSummary, scope, useCase };
 }
 
 describe('ListPharmacyOrdersUseCase additional branches', () => {

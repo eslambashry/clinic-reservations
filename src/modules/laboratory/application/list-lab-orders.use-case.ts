@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { LabOrder, LabOrderStatus } from '@prisma/client';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetUserSummaryUseCase } from '../../identity-auth/application/get-user-summary.use-case';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
@@ -54,6 +55,7 @@ export class ListLabOrdersUseCase {
     @Inject(GetPrescriptionSummaryUseCase) private readonly getPrescriptionSummary: GetPrescriptionSummaryUseCase,
     @Inject(GetCustodyEventsUseCase) private readonly getCustodyEvents: GetCustodyEventsUseCase,
     @Inject(MEDIA_STORAGE) private readonly mediaStorage: MediaStoragePort,
+    @Inject(GetOrderPatientNamesUseCase) private readonly orderPatientNames: GetOrderPatientNamesUseCase,
   ) {}
 
   async execute(input: ListLabOrdersInput, actor: AccessTokenPayload): Promise<ListLabOrdersResult> {
@@ -98,9 +100,10 @@ export class ListLabOrdersUseCase {
    * documents.
    */
   private async enrichAll(rows: LabOrder[]): Promise<LabOrderDetail[]> {
-    const [custodyByOrder, labNames] = await Promise.all([
+    const [custodyByOrder, labNames, bookedForNames] = await Promise.all([
       this.getCustodyEvents.executeForOrders(this.prisma, rows.map((row) => row.id)),
       this.labOrders.findBrandNamesByBranchIds(this.prisma, rows.map((row) => row.lab_branch_id)),
+      this.orderPatientNames.execute(this.prisma, rows),
     ]);
 
     return Promise.all(
@@ -127,7 +130,7 @@ export class ListLabOrdersUseCase {
           r.file_url ? { ...r, file_url: this.mediaStorage.getSignedUrl(r.file_url, MEDIA_CONSTANTS.SIGNED_URL_TTL_SECONDS) } : r,
         );
 
-        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null);
+        return buildLabOrderDetail(order, patient, prescription, items, signedResults, custodyByOrder.get(order.id) ?? [], noteDetails, labNames.get(order.lab_branch_id) ?? null, bookedForNames.get(order.id) ?? null);
       }),
     );
   }

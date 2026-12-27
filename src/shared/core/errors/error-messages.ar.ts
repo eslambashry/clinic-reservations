@@ -114,6 +114,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INVALID_VISIT_STATUS_TRANSITION: 'يجب تحديث حالة الزيارة بالترتيب: انتظار، ثم داخل غرفة الطبيب، ثم غادر.',
   VISIT_STATUS_MANAGED_BY_SYSTEM: 'حالة إلغاء أو انتهاء الموعد تُحدَّث تلقائياً بواسطة النظام.',
   APPOINTMENT_PATIENT_MISMATCH: 'هذا الموعد لا يخص هذا المريض.',
+  BOOKED_FOR_APPOINTMENT_REQUIRED: 'هذا الحجز لشخص آخر غير صاحب الحساب. افتح الطلب من صفحة الموعد ليصدر باسم المريض الصحيح.',
   INVALID_SCHEDULE_WINDOW: 'وقت النهاية يجب أن يكون بعد وقت البداية.',
   SCHEDULE_WINDOW_OVERLAP: 'يوجد بالفعل فترة عمل في هذا اليوم تتداخل مع الوقت المحدد.',
   INVALID_DATE_RANGE: 'النطاق الزمني المطلوب غير صحيح.',

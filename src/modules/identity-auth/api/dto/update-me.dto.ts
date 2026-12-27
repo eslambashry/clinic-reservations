@@ -1,5 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEmail, IsObject, IsOptional, IsString, ValidateNested } from 'class-validator';
+import { ResidenceDto } from '../../../../shared/core/residence/residence.dto';
 
 /**
  * `display_name` (snake_case) matches the Flutter `auth` feature's existing
@@ -21,4 +23,11 @@ export class UpdateMeDto {
   @IsOptional()
   @IsEmail()
   email?: string;
+
+  @ApiPropertyOptional({ type: ResidenceDto, description: 'Where the patient lives (File 12 Part 61). Replaces the whole stored residence.' })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ResidenceDto)
+  residence?: ResidenceDto;
 }

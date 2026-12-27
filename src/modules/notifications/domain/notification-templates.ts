@@ -36,6 +36,11 @@ function money(amount: unknown, currency: unknown = 'EGP'): string {
   return `${amount} ${currency}`;
 }
 
+/** The patient's number at the clinic (File 12 Part 62); absent on events written before it existed. */
+function visitNumberText(p: Record<string, any>): string {
+  return Number.isInteger(p.visitNumber) ? ` رقمك في الكشف: ${p.visitNumber}.` : '';
+}
+
 export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplate>> = {
   AppointmentConfirmed: {
     tier: 'TRANSACTIONAL',
@@ -43,7 +48,7 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     extractUserId: (p) => p.patientId,
     render: (p) => ({
       title: 'تم تأكيد الموعد',
-      body: 'تم تأكيد موعدك بنجاح. يمكنك مراجعة التفاصيل داخل التطبيق.',
+      body: `تم تأكيد موعدك بنجاح.${visitNumberText(p)} يمكنك مراجعة التفاصيل داخل التطبيق.`,
       data: { appointmentId: p.appointmentId },
     }),
   },
@@ -75,7 +80,7 @@ export const NOTIFICATION_TEMPLATES: Readonly<Record<string, NotificationTemplat
     extractUserId: (p) => p.patientId,
     render: (p) => ({
       title: 'تم تغيير موعدك',
-      body: 'غيّرت العيادة موعدك إلى وقت آخر. راجع الوقت الجديد داخل التطبيق.',
+      body: `غيّرت العيادة موعدك إلى وقت آخر.${visitNumberText(p)} راجع الوقت الجديد داخل التطبيق.`,
       data: { appointmentId: p.appointmentId },
     }),
   },

@@ -5,6 +5,7 @@ import { CreateProviderPrescriptionUseCase } from './application/create-provider
 import { GetAcceptedPrescriptionForOrderUseCase } from './application/get-accepted-prescription-for-order.use-case';
 import { GetDrugCatalogControlledStatusUseCase } from './application/get-drug-catalog-controlled-status.use-case';
 import { GetPrescriptionItemDrugCodesUseCase } from './application/get-prescription-item-drug-codes.use-case';
+import { GetOrderPatientNamesUseCase } from './application/get-order-patient-names.use-case';
 import { GetPrescriptionSummaryUseCase } from './application/get-prescription-summary.use-case';
 import { GetPrescriptionUseCase } from './application/get-prescription.use-case';
 import { ListPrescriptionsUseCase } from './application/list-prescriptions.use-case';
@@ -76,6 +77,7 @@ import { SchedulingAppointmentsModule } from '../scheduling-appointments/schedul
     GetPrescriptionItemDrugCodesUseCase,
     GetDrugCatalogControlledStatusUseCase,
     GetPrescriptionSummaryUseCase,
+    GetOrderPatientNamesUseCase,
     CreateProviderPrescriptionUseCase,
     ApproveProviderPrescriptionUseCase,
     RejectProviderPrescriptionUseCase,
@@ -89,6 +91,7 @@ import { SchedulingAppointmentsModule } from '../scheduling-appointments/schedul
     GetPrescriptionItemDrugCodesUseCase,
     GetDrugCatalogControlledStatusUseCase,
     GetPrescriptionSummaryUseCase,
+    GetOrderPatientNamesUseCase,
   ],
 })
 export class PrescriptionsModule {}

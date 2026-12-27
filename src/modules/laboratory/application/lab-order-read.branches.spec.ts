@@ -43,11 +43,12 @@ function deps() {
     prescription: { execute: jest.fn().mockResolvedValue(null) },
     custody: { executeForOrders: jest.fn().mockResolvedValue(new Map()) },
     storage: { getSignedUrl: jest.fn((u: string) => `${u}?s`) },
+    patientNames: { execute: jest.fn().mockResolvedValue(new Map()) },
   };
 }
 
 const args = (d: ReturnType<typeof deps>) =>
-  [d.prisma, d.labOrders, d.items, d.results, d.notes, d.membership, d.scope, d.userSummary, d.prescription, d.custody, d.storage] as any[];
+  [d.prisma, d.labOrders, d.items, d.results, d.notes, d.membership, d.scope, d.userSummary, d.prescription, d.custody, d.storage, d.patientNames] as any[];
 
 const act = (contextType: string, sub: string) => ({ sub, contextType, roleCode: contextType, permissions: [] }) as any;
 

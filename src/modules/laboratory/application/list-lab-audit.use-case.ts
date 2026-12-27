@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { LabOrder } from '@prisma/client';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
+import { GetOrderPatientNamesUseCase } from '../../prescriptions/application/get-order-patient-names.use-case';
 import { GetUserSummaryUseCase, UserSummary } from '../../identity-auth/application/get-user-summary.use-case';
 import { AuditService } from '../../audit/application/audit.service';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
@@ -67,6 +68,7 @@ export class ListLabAuditUseCase {
     @Inject(GetActiveRoleMembershipUseCase) private readonly getActiveRoleMembership: GetActiveRoleMembershipUseCase,
     @Inject(GetUserSummaryUseCase) private readonly getUserSummary: GetUserSummaryUseCase,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(GetOrderPatientNamesUseCase) private readonly orderPatientNames: GetOrderPatientNamesUseCase,
   ) {}
 
   async execute(input: ListLabAuditInput, actor: AccessTokenPayload): Promise<ListLabAuditResult> {
@@ -90,6 +92,8 @@ export class ListLabAuditUseCase {
     const userById = new Map<string, UserSummary>();
     for (const summary of summaries) if (summary) userById.set(summary.id, summary);
 
+    const bookedForNames = await this.orderPatientNames.execute(this.prisma, orders);
+
     const displayName = (userId: string | null): string | null => {
       if (!userId) return null;
       const user = userById.get(userId);
@@ -110,7 +114,7 @@ export class ListLabAuditUseCase {
         action,
         actorName: displayName(log.actor_user_id),
         orderId: order.id,
-        patientName: displayName(order.patient_id) ?? 'مريض غير معروف',
+        patientName: bookedForNames.get(order.id) ?? displayName(order.patient_id) ?? 'مريض غير معروف',
         detail: log.reason_code ?? null,
       });
     }

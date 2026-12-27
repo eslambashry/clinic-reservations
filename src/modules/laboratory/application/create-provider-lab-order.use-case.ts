@@ -121,7 +121,7 @@ export class CreateProviderLabOrderUseCase {
       throw new BusinessRuleError('LAB_ORDER_REFERRAL_REQUIRED', 'أرفق إحالة معملية لطلب التحاليل.');
     }
 
-    await this.patientAccess.execute(input.patientId, affiliationIds);
+    await this.patientAccess.execute(input.patientId, affiliationIds, input.appointmentId);
 
     const prescription = await this.getPrescriptionSummary.execute(this.prisma, input.prescriptionId);
     if (

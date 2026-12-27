@@ -20,6 +20,9 @@ model AppointmentSlot {
   start_at                     DateTime                @db.Timestamptz(6)
   end_at                       DateTime                @db.Timestamptz(6)
   status                       SlotStatus              @default(OPEN)
+  /// File 12 Part 62: position of this time in the clinic's day (1 = first).
+  /// Set once when the day is generated; whoever books the slot gets it.
+  visit_number                 Int?
   created_at                   DateTime                @default(now()) @db.Timestamptz(6)
   updated_at                   DateTime                @updatedAt @db.Timestamptz(6)
   version                      Int                     @default(1)
@@ -59,6 +62,13 @@ model AppointmentHold {
   payment_intent_id               String?         @unique @db.Uuid
   /// Service fee snapshotted from the SERVICE_FEE policy at hold time; confirm/online payment charge exactly this. `null` = legacy hold (falls back to the current policy).
   service_fee                     Decimal?        @db.Decimal(10, 2)
+  /// File 12 Part 61: set when the account holder booked for someone else.
+  /// A NULL `booked_for_name` means the visit is the account holder's own.
+  booked_for_name                 String?
+  booked_for_phone                String?
+  booked_for_governorate          String?
+  booked_for_city                 String?
+  booked_for_area                 String?
   patient                         User            @relation(fields: [patient_id], references: [id], onDelete: Cascade)
   rescheduled_from_appointment    Appointment?    @relation("HoldReschedulesAppointment", fields: [rescheduled_from_appointment_id], references: [id])
   slot                            AppointmentSlot @relation(fields: [slot_id], references: [id], onDelete: Cascade)
@@ -86,6 +96,13 @@ model Appointment {
   cancelled_by                    String?                 @db.Uuid
   cancelled_reason                String?
   rescheduled_from_appointment_id String?                 @db.Uuid
+  /// File 12 Part 61: set when the account holder booked for someone else.
+  /// A NULL `booked_for_name` means the visit is the account holder's own.
+  booked_for_name                 String?
+  booked_for_phone                String?
+  booked_for_governorate          String?
+  booked_for_city                 String?
+  booked_for_area                 String?
   created_at                      DateTime                @default(now()) @db.Timestamptz(6)
   updated_at                      DateTime                @updatedAt @db.Timestamptz(6)
   version                         Int                     @default(1)

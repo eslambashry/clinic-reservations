@@ -18,6 +18,7 @@ import { WebhookEventRepository } from '../../../shared/core/webhooks/webhook-ev
 import { OptimisticLockError } from '../../../shared/kernel/prisma/optimistic-lock';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { AppointmentHoldRepository } from '../infrastructure/appointment-hold.repository';
+import { copyBookedForColumns } from '../domain/booked-for';
 import { AppointmentRepository } from '../infrastructure/appointment.repository';
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
 
@@ -251,6 +252,7 @@ export class ProcessPaymentWebhookUseCase {
         doctorClinicAffiliationId: slot.doctor_clinic_affiliation_id,
         rescheduledFromAppointmentId: hold.rescheduled_from_appointment_id ?? undefined,
         paymentIntentId: payment.paymentIntentId,
+        bookedFor: copyBookedForColumns(hold),
         // From the intent stored at initiate time (validated then) — never
         // the client, never today's fee. `null` full_amount = paid in full.
         // remainingBalance: payment.fullAmount ? computeRemainingBalance(payment.fullAmount, payment.amount) : undefined, (partial payment disabled)
@@ -267,6 +269,7 @@ export class ProcessPaymentWebhookUseCase {
         appointmentId: appointment.id,
         slotId: slot.id,
         patientId: payment.payerUserId,
+        visitNumber: slot.visit_number,
       });
 
       // Same fan-out as `ConfirmAppointmentUseCase`: every app booking is paid

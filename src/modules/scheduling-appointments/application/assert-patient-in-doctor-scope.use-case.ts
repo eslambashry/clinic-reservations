@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { NotFoundError } from '../../../shared/core/errors/domain-errors';
+import { BusinessRuleError, NotFoundError } from '../../../shared/core/errors/domain-errors';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
 import { AppointmentRepository } from '../infrastructure/appointment.repository';
 
@@ -18,6 +18,11 @@ import { AppointmentRepository } from '../infrastructure/appointment.repository'
  * `CreateClinicStaffAppointmentUseCase` already use for cross-tenant ids: a
  * doctor/assistant probing an arbitrary patient id must not be able to tell
  * "exists, not yours" from "doesn't exist" apart.
+ *
+ * File 12 Part 61: a doctor who only ever saw someone the account holder
+ * booked for has no relationship with the account holder. Such a request must
+ * name its appointment, because that is the only thing that carries the real
+ * patient's name onto the prescription or lab order.
  */
 @Injectable()
 export class AssertPatientInDoctorScopeUseCase {
@@ -26,10 +31,13 @@ export class AssertPatientInDoctorScopeUseCase {
     @Inject(AppointmentRepository) private readonly appointments: AppointmentRepository,
   ) {}
 
-  async execute(patientId: string, affiliationIds: string[]): Promise<void> {
+  async execute(patientId: string, affiliationIds: string[], appointmentId?: string): Promise<void> {
     const hasRelationship = await this.appointments.existsForPatientAndAffiliations(this.prisma, patientId, affiliationIds);
     if (!hasRelationship) {
       throw new NotFoundError('Patient', patientId);
+    }
+    if (!appointmentId && !(await this.appointments.existsForPatientAndAffiliations(this.prisma, patientId, affiliationIds, true))) {
+      throw new BusinessRuleError('BOOKED_FOR_APPOINTMENT_REQUIRED', 'هذا الحجز لشخص آخر غير صاحب الحساب. افتح الطلب من صفحة الموعد ليصدر باسم المريض الصحيح.');
     }
   }
 }

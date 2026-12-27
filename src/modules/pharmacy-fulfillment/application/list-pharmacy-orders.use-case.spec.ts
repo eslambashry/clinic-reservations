@@ -10,6 +10,7 @@ function setup() {
   const getUserSummary = { execute: jest.fn().mockResolvedValue(patient) };
   const getPrescriptionSummary = { execute: jest.fn().mockResolvedValue(prescription) };
   const resolveDoctorScope = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1' }) };
+  const orderPatientNames = { execute: jest.fn().mockResolvedValue(new Map()) };
   const useCase = new ListPharmacyOrdersUseCase(
     prisma,
     pharmacyOrders as any,
@@ -17,8 +18,9 @@ function setup() {
     getUserSummary as any,
     getPrescriptionSummary as any,
     resolveDoctorScope as any,
+    orderPatientNames as any,
   );
-  return { prisma, pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, resolveDoctorScope, useCase };
+  return { orderPatientNames, prisma, pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, resolveDoctorScope, useCase };
 }
 
 function row(id: string, createdAt: string) {

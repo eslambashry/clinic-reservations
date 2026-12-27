@@ -144,7 +144,7 @@ export class UploadPrescriptionUseCase {
     if (input.documentType === PrescriptionDocumentType.PRESCRIPTION) {
       await this.prescribingEligibility.execute(this.prisma, scope.doctorId, false);
     }
-    await this.patientAccess.execute(input.patientId, scope.affiliationIds);
+    await this.patientAccess.execute(input.patientId, scope.affiliationIds, input.appointmentId);
     if (input.appointmentId) {
       const appointment = await this.getDoctorAppointment.execute(input.appointmentId, actor);
       if (appointment.patientId !== input.patientId) {

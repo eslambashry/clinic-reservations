@@ -14,6 +14,7 @@ function setup() {
   const getPrescriptionSummary = { execute: jest.fn() };
   const getCustodyEvents = { executeForOrders: jest.fn().mockResolvedValue(new Map()) };
   const mediaStorage = { upload: jest.fn(), getSignedUrl: jest.fn((url: string) => `${url}?signed=1`) };
+  const orderPatientNames = { execute: jest.fn().mockResolvedValue(new Map()) };
   const useCase = new ListLabOrdersUseCase(
     prisma,
     labOrders as any,
@@ -26,8 +27,9 @@ function setup() {
     getPrescriptionSummary as any,
     getCustodyEvents as any,
     mediaStorage as any,
+    orderPatientNames as any,
   );
-  return { labOrders, getActiveRoleMembership, resolveDoctorScope, getUserSummary, getCustodyEvents, mediaStorage, useCase };
+  return { orderPatientNames, labOrders, getActiveRoleMembership, resolveDoctorScope, getUserSummary, getCustodyEvents, mediaStorage, useCase };
 }
 
 function row(id: string, createdAt: string) {

@@ -149,7 +149,7 @@ describe('UploadPrescriptionUseCase', () => {
 
     expect(result).toEqual({ prescriptionId: 'prescription-1', status: 'PENDING_DOCTOR_APPROVAL' });
     expect(doctorScope.execute).toHaveBeenCalledWith(assistant);
-    expect(patientAccess.execute).toHaveBeenCalledWith('patient-1', ['aff-1']);
+    expect(patientAccess.execute).toHaveBeenCalledWith('patient-1', ['aff-1'], undefined);
     expect(mediaStorage.upload).toHaveBeenCalledWith(input.files[0], { folder: 'prescriptions/patient-1', isPrivate: true });
     expect(prescriptions.create).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       patientId: 'patient-1', source: 'DOCTOR_ISSUED', documentType: 'PRESCRIPTION',

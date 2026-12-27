@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import { ListSchedulableAffiliationsUseCase } from '../../provider-directory/application/list-schedulable-affiliations.use-case';
 import { SCHEDULING_CONSTANTS } from '../../../shared/config/constants';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
-import { generateSlotBoundaries, isoWeekdayOf, SlotBoundary } from '../domain/slot-generation.rules';
+import { generateSlotBoundaries, isoWeekdayOf, NumberedSlot, numberDaySlots } from '../domain/slot-generation.rules';
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
 import { ScheduleTemplateRepository } from '../infrastructure/schedule-template.repository';
 
@@ -84,15 +84,16 @@ export class GenerateSlotsUseCase {
     const existingStarts = await this.appointmentSlots.findExistingStartTimes(this.prisma, affiliationId, windowStart, windowEnd);
     const datesAlreadyGenerated = new Set(existingStarts.map((start) => DateTime.fromJSDate(start, { zone: timezone }).toISODate()));
 
-    const candidates: SlotBoundary[] = [];
+    const candidates: NumberedSlot[] = [];
     for (const dateIso of windowDates) {
       if (datesAlreadyGenerated.has(dateIso)) {
         continue;
       }
       const weekday = isoWeekdayOf(dateIso, timezone);
-      for (const template of templates.filter((t) => t.weekday === weekday)) {
-        candidates.push(
-          ...generateSlotBoundaries(
+      const daySlots = templates
+        .filter((t) => t.weekday === weekday)
+        .flatMap((template) =>
+          generateSlotBoundaries(
             {
               startTime: template.start_time,
               endTime: template.end_time,
@@ -103,7 +104,8 @@ export class GenerateSlotsUseCase {
             timezone,
           ),
         );
-      }
+      // The whole day is generated in one go and never again, so these numbers are final.
+      candidates.push(...numberDaySlots(daySlots));
     }
 
     return this.appointmentSlots.createMany(this.prisma, affiliationId, candidates);

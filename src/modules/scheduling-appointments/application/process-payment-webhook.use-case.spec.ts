@@ -31,7 +31,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
   };
 
   const activeHold = { id: 'hold-1', slot_id: 'slot-1', version: 1, status: 'ACTIVE', expires_at: new Date(Date.now() + 60_000), rescheduled_from_appointment_id: null };
-  const slot = { id: 'slot-1', doctor_clinic_affiliation_id: 'aff-1' };
+  const slot = { id: 'slot-1', doctor_clinic_affiliation_id: 'aff-1', visit_number: 7 };
   const billing = { consultFee: '200.00', currency: 'EGP', doctorId: 'doctor-1', doctorUserId: 'doctor-user-1', clinicBranchId: 'branch-1' };
 
   function setup() {
@@ -310,6 +310,21 @@ describe('ProcessPaymentWebhookUseCase', () => {
       expect(result).toEqual({ handled: true });
     });
 
+    it('carries the person the hold was made for onto the appointment', async () => {
+      const { findPayment, holds, slots, appointments, affiliationBilling, useCase } = setup();
+      const bookedFor = { booked_for_name: 'فاطمة أحمد', booked_for_phone: '+201001234567', booked_for_governorate: 'DAK', booked_for_city: 'ميت غمر', booked_for_area: null };
+      findPayment.execute.mockResolvedValue(appointmentPayment);
+      holds.findByPaymentIntentId.mockResolvedValue({ ...activeHold, ...bookedFor });
+      slots.findById.mockResolvedValue(slot);
+      slots.markBooked.mockResolvedValue(true);
+      affiliationBilling.execute.mockResolvedValue(billing);
+      appointments.create.mockResolvedValue({ id: 'appointment-1' });
+
+      await useCase.execute({ provider: 'paymob', rawBody, hmac });
+
+      expect(appointments.create.mock.calls[0][1]).toMatchObject({ patientId: 'patient-1', bookedFor });
+    });
+
     describe('telling the clinic about a paid booking (File 12 Part 60)', () => {
       function arrange(hold: any = activeHold) {
         const s = setup();
@@ -330,7 +345,7 @@ describe('ProcessPaymentWebhookUseCase', () => {
 
         expect(assistantUserIds.execute).toHaveBeenCalledWith(tx, 'branch-1');
         expect(events()).toEqual([
-          ['AppointmentConfirmed', { appointmentId: 'appointment-1', slotId: 'slot-1', patientId: 'patient-1' }],
+          ['AppointmentConfirmed', { appointmentId: 'appointment-1', slotId: 'slot-1', patientId: 'patient-1', visitNumber: 7 }],
           ['NewAppointmentBookedForDoctor', { appointmentId: 'appointment-1', doctorUserId: 'doctor-user-1' }],
           ['NewAppointmentBookedForAssistant', { appointmentId: 'appointment-1', assistantUserId: 'assistant-1' }],
           ['NewAppointmentBookedForAssistant', { appointmentId: 'appointment-1', assistantUserId: 'assistant-2' }],

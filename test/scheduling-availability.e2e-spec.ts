@@ -176,6 +176,20 @@ describe('Scheduling Availability (e2e)', () => {
 
       const count = await prisma.appointmentSlot.count({ where: { doctor_clinic_affiliation_id: affiliationId } });
       expect(count).toBeGreaterThan(0);
+
+      // File 12 Part 62: every branch-local day is numbered 1..n by time.
+      const generated = await prisma.appointmentSlot.findMany({
+        where: { doctor_clinic_affiliation_id: affiliationId },
+        orderBy: { start_at: 'asc' },
+      });
+      const perDay = new Map<string, (number | null)[]>();
+      for (const slot of generated) {
+        const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(slot.start_at);
+        perDay.set(day, [...(perDay.get(day) ?? []), slot.visit_number]);
+      }
+      for (const numbers of perDay.values()) {
+        expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+      }
     });
 
     it('anonymous GET now returns real, UTC, OPEN-only slots — the exit criterion', async () => {

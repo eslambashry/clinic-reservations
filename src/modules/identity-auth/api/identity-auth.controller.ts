@@ -133,6 +133,7 @@ export class IdentityAuthController {
       activeRoleCode: payload.roleCode,
       displayName: dto.display_name,
       email: dto.email,
+      residence: dto.residence,
     });
   }
 

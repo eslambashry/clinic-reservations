@@ -12,6 +12,7 @@ import { GetAffiliationBillingInfoUseCase } from '../../provider-directory/appli
 import { ListAssistantUserIdsForBranchUseCase } from '../../provider-directory/application/list-assistant-user-ids-for-branch.use-case';
 import { isAppointmentInScope, ResolveAppointmentScopeUseCase } from './resolve-appointment-scope.use-case';
 import { assertBookingChangeAllowed } from './booking-change.guard';
+import { copyBookedForColumns } from '../domain/booked-for';
 import { AppointmentRepository } from '../infrastructure/appointment.repository';
 import { AppointmentHoldRepository } from '../infrastructure/appointment-hold.repository';
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
@@ -26,6 +27,8 @@ export interface RescheduleAppointmentConfirmedResult {
   appointmentId: string;
   slotId: string;
   previousAppointmentId: string;
+  /** The patient's number on the new day (File 12 Part 62). */
+  visitNumber: number | null;
 }
 
 export type RescheduleAppointmentResult = RescheduleAppointmentConfirmedResult;
@@ -126,6 +129,7 @@ export class RescheduleAppointmentUseCase {
             patientId: appointment.patient_id,
             expiresAt,
             rescheduledFromAppointmentId: appointment.id,
+            bookedFor: copyBookedForColumns(appointment),
           })
           .catch((error: unknown) => {
             throw translateCreateHoldError(error, newSlot.id);
@@ -177,6 +181,7 @@ export class RescheduleAppointmentUseCase {
           paymentIntentId: appointment.payment_intent_id ?? undefined,
           // Same reasoning: the unpaid part of the fee travels with the intent it belongs to.
           remainingBalance: appointment.remaining_balance?.toFixed(2),
+          bookedFor: copyBookedForColumns(appointment),
         });
 
         // Only a future BOOKED slot can reopen for patients. BLOCKED slots
@@ -209,6 +214,7 @@ export class RescheduleAppointmentUseCase {
           await this.outbox.emit(tx, 'AppointmentRescheduledForPatient', {
             appointmentId: replacement.id,
             patientId: appointment.patient_id,
+            visitNumber: newSlot.visit_number,
           });
           if (scope.kind === 'CLINIC_STAFF') {
             const { doctorUserId } = await this.affiliationBilling.execute(tx, appointment.doctor_clinic_affiliation_id);
@@ -224,6 +230,7 @@ export class RescheduleAppointmentUseCase {
             appointmentId: replacement.id,
             slotId: newSlot.id,
             patientId: appointment.patient_id,
+            visitNumber: newSlot.visit_number,
           });
           await this.outbox.emit(tx, 'AppointmentRescheduledForDoctor', {
             appointmentId: replacement.id,
@@ -243,6 +250,7 @@ export class RescheduleAppointmentUseCase {
           appointmentId: replacement.id,
           slotId: newSlot.id,
           previousAppointmentId: appointment.id,
+          visitNumber: newSlot.visit_number,
         };
       },
       { timeout: 15000 },

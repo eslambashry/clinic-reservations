@@ -7,8 +7,9 @@ function setup() {
   const getUserSummary = { execute: jest.fn() };
   const getPrescriptionSummary = { execute: jest.fn() };
   const resolveDoctorScope = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1' }) };
-  const useCase = new GetPharmacyOrderUseCase(prisma, pharmacyOrders as any, getActiveRoleMembership as any, getUserSummary as any, getPrescriptionSummary as any, resolveDoctorScope as any);
-  return { pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, resolveDoctorScope, useCase };
+  const orderPatientNames = { execute: jest.fn().mockResolvedValue(new Map()) };
+  const useCase = new GetPharmacyOrderUseCase(prisma, pharmacyOrders as any, getActiveRoleMembership as any, getUserSummary as any, getPrescriptionSummary as any, resolveDoctorScope as any, orderPatientNames as any);
+  return { orderPatientNames, pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, resolveDoctorScope, useCase };
 }
 
 describe('GetPharmacyOrderUseCase', () => {
@@ -187,5 +188,19 @@ describe('GetPharmacyOrderUseCase', () => {
     const result = await useCase.execute('order-1', patientActor);
 
     expect(result.prescription.doctorName).toBe('Omar Hassan');
+  });
+
+  it('names the person the visit was booked for, keeping the account holder id and masked phone', async () => {
+    const { pharmacyOrders, getActiveRoleMembership, getUserSummary, getPrescriptionSummary, orderPatientNames, useCase } = setup();
+    pharmacyOrders.findById.mockResolvedValue(order);
+    getActiveRoleMembership.executeByRoleMembershipId.mockResolvedValue({ contextId: 'branch-1' });
+    getUserSummary.execute.mockResolvedValue(patient);
+    getPrescriptionSummary.execute.mockResolvedValue(prescription);
+    orderPatientNames.execute.mockResolvedValue(new Map([['order-1', 'فاطمة أحمد']]));
+
+    const result = await useCase.execute('order-1', staffActor);
+
+    expect(result.bookedForName).toBe('فاطمة أحمد');
+    expect(result.patient).toEqual({ id: 'patient-1', firstName: 'فاطمة أحمد', lastName: null, phoneMasked: '***1234' });
   });
 });

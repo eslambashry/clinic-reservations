@@ -47,4 +47,12 @@ describe('NOTIFICATION_TEMPLATES', () => {
       expect(r.data).toMatchObject({ doctorName: null, doctorPhone: null });
     });
   });
+
+  it.each(['AppointmentConfirmed', 'AppointmentRescheduledForPatient'])('%s tells the patient their number, when the event has one', (event) => {
+    const template = NOTIFICATION_TEMPLATES[event];
+    expect(template.render({ appointmentId: 'a', patientId: 'p', visitNumber: 7 }).body).toContain('رقمك في الكشف: 7.');
+    // Events queued before the number existed, and slots without one.
+    expect(template.render({ appointmentId: 'a', patientId: 'p' }).body).not.toContain('رقمك');
+    expect(template.render({ appointmentId: 'a', patientId: 'p', visitNumber: null }).body).not.toContain('رقمك');
+  });
 });

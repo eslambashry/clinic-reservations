@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AppointmentHold, Prisma } from '@prisma/client';
+import { BookedForColumns } from '../domain/booked-for';
 import { OptimisticLockError } from '../../../shared/kernel/prisma/optimistic-lock';
 
 export interface NewHold {
@@ -10,6 +11,8 @@ export interface NewHold {
   serviceFee?: string;
   /** File 12 Part 35.13: set when this hold was created by `POST .../reschedule`, so confirm can propagate it onto the new `Appointment`. */
   rescheduledFromAppointmentId?: string;
+  /** Who the visit is for when it is not the account holder (File 12 Part 61). */
+  bookedFor?: BookedForColumns;
 }
 
 @Injectable()
@@ -22,6 +25,7 @@ export class AppointmentHoldRepository {
         expires_at: input.expiresAt,
         service_fee: input.serviceFee,
         rescheduled_from_appointment_id: input.rescheduledFromAppointmentId,
+        ...input.bookedFor,
       },
     });
   }

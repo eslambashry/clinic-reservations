@@ -118,6 +118,17 @@ describe('RescheduleAppointmentUseCase', () => {
       return s;
     }
 
+    it('moves the person the visit was booked for along with it', async () => {
+      const { appointments, holds, useCase } = arrangePatient({ payment_intent_id: 'intent-1', remaining_balance: null });
+      const bookedFor = { booked_for_name: 'فاطمة أحمد', booked_for_phone: '+201001234567', booked_for_governorate: 'DAK', booked_for_city: 'ميت غمر', booked_for_area: null };
+      appointments.findById.mockResolvedValue({ ...appointment, payment_intent_id: 'intent-1', remaining_balance: null, ...bookedFor });
+
+      await useCase.execute('appointment-1', input, actor);
+
+      expect(holds.create.mock.calls[0][1]).toMatchObject({ bookedFor });
+      expect(appointments.create.mock.calls[0][1]).toMatchObject({ patientId: 'patient-1', bookedFor });
+    });
+
     it('releases the old slot, books the new one, links the replacement, audits, and returns CONFIRMED', async () => {
       const { tx, appointments, slots, holds, audit, useCase } = arrangePatient({ payment_intent_id: 'intent-1', remaining_balance: { toFixed: () => '450.00' } });
 

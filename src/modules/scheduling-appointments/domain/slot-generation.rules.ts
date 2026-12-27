@@ -47,6 +47,21 @@ export function generateSlotBoundaries(template: ScheduleTemplateWindow, dateIso
   return boundaries;
 }
 
+export interface NumberedSlot extends SlotBoundary {
+  visitNumber: number;
+}
+
+/**
+ * File 12 Part 62: the patient's number at the clinic is the position of their
+ * time in the day, over every shift of that day. Unbooked times keep theirs,
+ * which is what lets a number stay the same whatever other patients do.
+ */
+export function numberDaySlots(slots: SlotBoundary[]): NumberedSlot[] {
+  return [...slots]
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())
+    .map((slot, index) => ({ ...slot, visitNumber: index + 1 }));
+}
+
 /** ISO-8601 weekday (1=Monday…7=Sunday, Part 33.5) of a calendar date, evaluated in the branch's local timezone. */
 export function isoWeekdayOf(dateIso: string, timezone: string): number {
   return DateTime.fromISO(dateIso, { zone: timezone }).weekday;

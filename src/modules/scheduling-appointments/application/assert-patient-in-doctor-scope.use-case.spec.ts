@@ -24,6 +24,14 @@ describe('AssertPatientInDoctorScopeUseCase', () => {
     await expect(useCase.execute('patient-1', ['aff-1'])).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it('asks for the appointment when the doctor only saw someone the account holder booked for', async () => {
+    const { appointments, useCase } = setup();
+    appointments.existsForPatientAndAffiliations.mockImplementation((_db: unknown, _p: string, _a: string[], ownOnly?: boolean) => Promise.resolve(!ownOnly));
+
+    await expect(useCase.execute('patient-1', ['aff-1'])).rejects.toMatchObject({ code: 'BOOKED_FOR_APPOINTMENT_REQUIRED', httpStatus: 422 });
+    await expect(useCase.execute('patient-1', ['aff-1'], 'appointment-1')).resolves.toBeUndefined();
+  });
+
   it('404s without a repository round trip when the caller has no affiliations at all', async () => {
     const { appointments, useCase } = setup();
     appointments.existsForPatientAndAffiliations.mockResolvedValue(false);

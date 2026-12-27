@@ -3,6 +3,8 @@ import { AppointmentStatus, VisitStatus } from '@prisma/client';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 import { NotFoundError } from '../../../shared/core/errors/domain-errors';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { BookedFor, toBookedFor } from '../domain/booked-for';
+import { visitNumberOf } from '../domain/visit-number';
 import { AppointmentRepository, AppointmentWithSlotTimes } from '../infrastructure/appointment.repository';
 import { DoctorAppointmentPayment, toAppointmentPayment } from './doctor-appointment.mapper';
 
@@ -10,6 +12,8 @@ export interface AppointmentSummary {
   appointmentId: string;
   status: AppointmentStatus;
   visitStatus: VisitStatus;
+  /** The patient's number at the clinic that day; `null` when the appointment no longer holds its slot (File 12 Part 62). */
+  visitNumber: number | null;
   slotId: string;
   startAt: Date;
   endAt: Date;
@@ -28,6 +32,8 @@ export interface AppointmentSummary {
   ianaTimezone: string;
   /** What the patient owes/already paid for this appointment. `null` only when the appointment has no payment intent on record. */
   payment: DoctorAppointmentPayment | null;
+  /** Who the caller booked this visit for; `null` when it is their own (File 12 Part 61). */
+  bookedFor: BookedFor | null;
 }
 
 function fullName(user: { first_name: string | null; last_name: string | null }): string {
@@ -41,6 +47,7 @@ export function toAppointmentSummary(appointment: AppointmentWithSlotTimes): App
     status: appointment.status,
     visitStatus: appointment.visit_status,
     slotId: appointment.slot_id,
+    visitNumber: visitNumberOf(appointment),
     startAt: appointment.slot.start_at,
     endAt: appointment.slot.end_at,
     doctorClinicAffiliationId: appointment.doctor_clinic_affiliation_id,
@@ -55,6 +62,7 @@ export function toAppointmentSummary(appointment: AppointmentWithSlotTimes): App
     clinicPhone: affiliation.clinic_branch.phone,
     ianaTimezone: affiliation.clinic_branch.iana_timezone,
     payment: toAppointmentPayment(appointment),
+    bookedFor: toBookedFor(appointment),
   };
 }
 

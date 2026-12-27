@@ -11,6 +11,7 @@ import { BusinessRuleError, DomainError, NotFoundError } from '../../../shared/c
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { OptimisticLockError } from '../../../shared/kernel/prisma/optimistic-lock';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { copyBookedForColumns } from '../domain/booked-for';
 import { AppointmentRepository } from '../infrastructure/appointment.repository';
 import { AppointmentHoldRepository } from '../infrastructure/appointment-hold.repository';
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
@@ -182,6 +183,7 @@ export class ConfirmAppointmentUseCase {
         doctorClinicAffiliationId: slot.doctor_clinic_affiliation_id,
         rescheduledFromAppointmentId: hold.rescheduled_from_appointment_id ?? undefined,
         paymentIntentId: capture.paymentIntentId,
+        bookedFor: copyBookedForColumns(hold),
         // remainingBalance: resolved?.remainingBalance, (partial payment disabled)
       });
 
@@ -197,6 +199,7 @@ export class ConfirmAppointmentUseCase {
         appointmentId: appointment.id,
         slotId: slot.id,
         patientId: actor.sub,
+        visitNumber: slot.visit_number,
       });
 
       // Separate event from the patient-facing one above — the two

@@ -11,7 +11,7 @@ describe('GetAppointmentUseCase', () => {
     status: 'CONFIRMED',
     cancelled_reason: null,
     rescheduled_from_appointment_id: null,
-    slot: { start_at: new Date('2026-09-01T09:00:00Z'), end_at: new Date('2026-09-01T09:20:00Z') },
+    slot: { start_at: new Date('2026-09-01T09:00:00Z'), end_at: new Date('2026-09-01T09:20:00Z'), visit_number: 3 },
     affiliation: {
       doctor: { id: 'doctor-1', user: { first_name: 'Mona', last_name: 'Fahmy' } },
       clinic_branch: {
@@ -54,6 +54,7 @@ describe('GetAppointmentUseCase', () => {
     expect(result).toEqual({
       appointmentId: 'appointment-1',
       status: 'CONFIRMED',
+      visitNumber: 3,
       slotId: 'slot-1',
       startAt: appointment.slot.start_at,
       endAt: appointment.slot.end_at,
@@ -69,6 +70,25 @@ describe('GetAppointmentUseCase', () => {
       clinicPhone: '+20 100 000 0000',
       ianaTimezone: 'Africa/Cairo',
       payment: null,
+      bookedFor: null,
+    });
+  });
+
+  it('returns who the visit was booked for (File 12 Part 61)', async () => {
+    const { appointments, useCase } = setup();
+    appointments.findByIdWithSlotTimes.mockResolvedValue({
+      ...appointment,
+      booked_for_name: 'فاطمة أحمد',
+      booked_for_phone: '+201001234567',
+      booked_for_governorate: 'DAK',
+      booked_for_city: 'ميت غمر',
+      booked_for_area: null,
+    });
+
+    expect((await useCase.execute('appointment-1', actor)).bookedFor).toEqual({
+      fullName: 'فاطمة أحمد',
+      phone: '+201001234567',
+      residence: { governorate: 'DAK', city: 'ميت غمر', area: null },
     });
   });
 

@@ -9,6 +9,7 @@ export interface UpdateCurrentUserInput {
   activeRoleCode: string;
   displayName?: string;
   email?: string;
+  residence?: { governorate: string; city: string; area?: string };
 }
 
 /** Mirrors `SelfRegisterProviderUseCase`'s `splitFullName` (File 12 Part 32.1): first token is the first name, the rest (if any) is the last name. */
@@ -19,8 +20,8 @@ function splitDisplayName(displayName: string): { firstName: string; lastName?: 
 }
 
 /**
- * Backs `PATCH /v1/auth/me` (onboarding's "save name" step) — the one field
- * the Flutter client can self-edit today. Delegates the actual write to
+ * Backs `PATCH /v1/auth/me` — the display name (onboarding) and the
+ * residence (File 12 Part 61) are what the Flutter client can self-edit. Delegates the actual write to
  * `UpdateUserProfileUseCase` (identity-auth's only cross-module write
  * export) inside its own single-statement transaction, then re-reads via
  * `GetCurrentUserUseCase` so the response shape matches `GET /v1/auth/me`
@@ -35,7 +36,7 @@ export class UpdateCurrentUserUseCase {
   ) {}
 
   async execute(input: UpdateCurrentUserInput): Promise<GetCurrentUserResult> {
-    if (input.displayName !== undefined || input.email !== undefined) {
+    if (input.displayName !== undefined || input.email !== undefined || input.residence) {
       const { firstName, lastName } =
         input.displayName !== undefined
           ? splitDisplayName(input.displayName)
@@ -54,6 +55,7 @@ export class UpdateCurrentUserUseCase {
           firstName,
           lastName,
           email: current?.email ? undefined : input.email,
+          residence: input.residence ?? undefined,
         });
       });
     }

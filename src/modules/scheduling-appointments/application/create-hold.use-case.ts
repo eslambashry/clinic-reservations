@@ -7,6 +7,7 @@ import { BusinessRuleError, ConflictError, DomainError, ForbiddenError, NotFound
 import { isBeforeAppointmentStart } from '../domain/visit-status.rules';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PrismaService } from '../../../shared/kernel/prisma/prisma.service';
+import { NewBookedFor, toBookedForColumns } from '../domain/booked-for';
 import { holdExpiresAt } from '../domain/appointment-lifecycle.rules';
 import { AppointmentHoldRepository } from '../infrastructure/appointment-hold.repository';
 import { AppointmentSlotRepository } from '../infrastructure/appointment-slot.repository';
@@ -18,6 +19,8 @@ export interface CreateHoldInput {
   doctorClinicAffiliationId: string;
   slotId: string;
   patientId: string;
+  /** Set when the visit is for someone other than the account holder (File 12 Part 61). */
+  bookedFor?: NewBookedFor;
 }
 
 export interface CreateHoldResult {
@@ -88,9 +91,17 @@ export class CreateHoldUseCase {
       }
 
       const expiresAt = holdExpiresAt(new Date());
-      const hold = await this.holds.create(tx, { slotId: slot.id, patientId: actor.sub, expiresAt, serviceFee: serviceFee.amount }).catch((error: unknown) => {
-        throw translateCreateHoldError(error, slot.id);
-      });
+      const hold = await this.holds
+        .create(tx, {
+          slotId: slot.id,
+          patientId: actor.sub,
+          expiresAt,
+          serviceFee: serviceFee.amount,
+          ...(input.bookedFor && { bookedFor: toBookedForColumns(input.bookedFor) }),
+        })
+        .catch((error: unknown) => {
+          throw translateCreateHoldError(error, slot.id);
+        });
 
       await this.audit.record(tx, {
         actorUserId: actor.sub,

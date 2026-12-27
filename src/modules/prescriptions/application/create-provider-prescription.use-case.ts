@@ -139,7 +139,7 @@ export class CreateProviderPrescriptionUseCase {
     if (input.items.length === 0) {
       throw new BusinessRuleError('PRESCRIPTION_NEEDS_ITEMS', 'أضف دواءً واحدًا على الأقل لإصدار الروشتة.');
     }
-    await this.patientAccess.execute(input.patientId, affiliationIds);
+    await this.patientAccess.execute(input.patientId, affiliationIds, input.appointmentId);
 
     if (input.appointmentId) {
       const appointment = await this.getDoctorAppointment.execute(input.appointmentId, actor);

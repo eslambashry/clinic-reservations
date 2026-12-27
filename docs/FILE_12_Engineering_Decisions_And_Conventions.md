@@ -2405,3 +2405,39 @@ Fixes found while reviewing the live release (`e1ee4b7`). No migration. Every AP
 **Evidence.** `test/online-payment.e2e-spec.ts` runs these flows over HTTP on a real Postgres with a stand-in gateway. Nothing in this part was run against Kashier.
 
 **Open.** Refund of a duplicate payment. Clinic staff can still book into or move to a slot that has already ended. Assistants are not told when the doctor cancels.
+
+## Part 61 — 2026-12-27 addendum — Patient residence, and booking for someone else
+
+Owner decisions (2026-12-27): details of another person are written with each booking, with no saved family profiles (`family-accounts` stays postponed); they are name, phone and residence only; residence is governorate, city or markaz, and an optional village or area, shown to the doctor as typed; residence is mandatory when booking.
+
+**Residence.** `users.residence_governorate/city/area`, set through `PATCH /v1/auth/me` `residence` (replaces the whole value) and returned by `GET /v1/auth/me`. The governorate is a code from the app's list; city and area are free text with whitespace collapsed. The API does **not** require it for an own booking, because app builds up to 37 do not send it. The app asks for it before the hold.
+
+**Booking for someone else.** Optional `bookedFor` on `POST /v1/appointments/hold`. It is stored on the hold and copied to the appointment at confirmation (direct, or by payment webhook) and at every reschedule. `patient_id` stays the account holder, who pays, manages the visit and gets the notifications. `booked_for_name IS NULL` means the account holder is the patient.
+
+**What the doctor sees.** `patientResidence` for an own visit; `bookedFor {fullName, phone, residence}` otherwise. `patientName` and `patientPhone` stay the account holder's.
+
+**Medical history stays closed.** A `bookedFor` visit gives the doctor no relationship with the account holder's record. A clinical request for that account must then name its `appointmentId`, or it is refused with 422 `BOOKED_FOR_APPOINTMENT_REQUIRED`.
+
+**Prescriptions and lab orders** go to the account holder. The patient's name is resolved from the appointment (the prescription's first, then the order's) through `GetOrderPatientNamesUseCase`. Pharmacy and laboratory orders carry `bookedForName`, and `patient.firstName` already holds that name, so the staff consoles need no change. The masked phone stays the account holder's.
+
+**Account deletion** clears the residence and replaces the names of people the account booked for. The name is not set to NULL, which would turn those visits into the account holder's own.
+
+**Release order.** Migration `20261227120000_patient_residence_and_booked_for` (additive), worker, API, then the app: unknown request fields are rejected, so a new app build cannot save a residence or book for someone else on an old API. A doctor on an old app build sees the account holder's name on a visit booked for someone else.
+
+**Evidence.** Unit suites. Two cases were added to `test/online-payment.e2e-spec.ts`; they and the migration were **not** run on a real Postgres on the development machine.
+
+**Open.** The privacy policy and the Play data-safety form must list residence and another person's name, phone and residence. Consent of the other person is not recorded.
+
+## Part 62 — 2026-12-27 addendum — The patient's visit number
+
+Owner decisions (2026-12-27): the number follows the **appointment time** (the first time of the clinic's day is 1), not who booked first; other patients' numbers never change after a cancellation or a move, so gaps are normal; the patient sees only their own number, with no "now serving" display.
+
+**The number belongs to the slot**, `appointment_slots.visit_number`, not to the appointment. `GenerateSlotsUseCase` sets it once, when it creates a doctor's day at a branch: position by start time over every shift of that branch-local day. A day is generated in one go and never again, so the number is final. Two patients cannot get the same number, because a slot has one occupying appointment (`appointments_occupying_slot_id_key`). No counter and no lock are needed.
+
+**API.** `visitNumber` (integer or `null`) on the patient's appointment (`GET /v1/appointments`, `/{id}`), on the doctor's and assistant's appointment views, and in the reschedule result. It is `null` for a `CANCELLED` or `RESCHEDULED` appointment, whose slot another patient may hold, and for a slot generated before this part. A moved appointment has the number of its new time. The confirmation notification, and the one sent when the clinic moves the visit, include the number.
+
+**Migrations.** `20261227180000_slot_visit_number` adds the column. `20261227180100_backfill_slot_visit_number` numbers existing slots from the branch's current day on; it is a separate file so the table lock of the first is not held during the update. Older visits stay without a number.
+
+**Release order.** Migrations, worker, API, then the app. A day that an old worker generates between the migration and the new worker has no numbers: run the backfill file's `UPDATE` once more after the new worker is live. It is safe to repeat. The app hides the number when it is `null` or absent. The development seed `seed-doctor-mahmoud.ts` writes its slots directly, without numbers; the same `UPDATE` numbers them.
+
+**Evidence.** Unit suites. Assertions were added to `test/scheduling-availability.e2e-spec.ts` and `test/online-payment.e2e-spec.ts` but **not** run (Docker was off). The two migrations, and that of Part 61, ran on PGlite (Postgres 17) against reduced copies of the tables: numbering per branch-local day, an unknown time zone, past days left alone, and a repeated backfill. They were not run through `prisma migrate deploy` on the full schema.

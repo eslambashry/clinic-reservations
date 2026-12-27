@@ -10,7 +10,7 @@ describe('ListProviderPrescriptionsUseCase', () => {
   it('scopes assistants to their own submissions and returns decision identity with a stable next cursor', async () => {
     const prescriptions = { findByDoctorId: jest.fn().mockResolvedValue(rows) };
     const resolveDoctorScope = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1' }) };
-    const useCase = new ListProviderPrescriptionsUseCase({} as any, prescriptions as any, resolveDoctorScope as any);
+    const useCase = new ListProviderPrescriptionsUseCase({} as any, prescriptions as any, resolveDoctorScope as any, { execute: jest.fn().mockResolvedValue(new Map()) } as any);
 
     const result = await useCase.execute({ limit: 1 }, assistant);
 
@@ -19,5 +19,17 @@ describe('ListProviderPrescriptionsUseCase', () => {
     );
     expect(result.prescriptions).toEqual([expect.objectContaining({ id: 'p-2', decidedByUserId: null })]);
     expect(result.nextCursor).toEqual(expect.any(String));
+  });
+
+  it('names the person the visit was booked for, and nobody for the account holder', async () => {
+    const prescriptions = { findByDoctorId: jest.fn().mockResolvedValue(rows) };
+    const resolveDoctorScope = { execute: jest.fn().mockResolvedValue({ doctorUserId: 'doctor-user-1' }) };
+    const bookedForNames = { execute: jest.fn().mockResolvedValue(new Map([['appointment-1', 'فاطمة أحمد']])) };
+    const useCase = new ListProviderPrescriptionsUseCase({} as any, prescriptions as any, resolveDoctorScope as any, bookedForNames as any);
+
+    const result = await useCase.execute({}, assistant);
+
+    expect(bookedForNames.execute).toHaveBeenCalledWith(expect.anything(), ['appointment-1']);
+    expect(result.prescriptions.map((row) => row.bookedForName)).toEqual([null, 'فاطمة أحمد']);
   });
 });
