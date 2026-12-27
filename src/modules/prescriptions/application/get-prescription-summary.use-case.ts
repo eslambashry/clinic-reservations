@@ -8,6 +8,7 @@ import { PrescriptionRepository } from '../infrastructure/prescription.repositor
 export interface PrescriptionSummary {
   id: string;
   patientId: string;
+  appointmentId?: string | null;
   source: string;
   documentType: string;
   status: string;
@@ -47,6 +48,7 @@ export class GetPrescriptionSummaryUseCase {
     return {
       id: prescription.id,
       patientId: prescription.patient_id,
+      appointmentId: prescription.appointment_id ?? null,
       source: prescription.source,
       documentType: prescription.document_type,
       status: prescription.status,

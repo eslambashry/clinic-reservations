@@ -19,6 +19,7 @@ export interface PharmacyOrderDetail {
    * masked phone stay the account holder's.
    */
   bookedForName: string | null;
+  originatingAppointmentId: string | null;
   prescription: {
     id: string;
     source: string;
@@ -67,6 +68,7 @@ export function buildPharmacyOrderDetail(
       phoneMasked: patient.phoneMasked,
     },
     bookedForName,
+    originatingAppointmentId: bookedForName ? (prescription?.appointmentId ?? order.appointment_id ?? null) : null,
     prescription: {
       id: prescription.id,
       source: prescription.source,

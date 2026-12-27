@@ -158,6 +158,34 @@ describe('Provider clinical requests (e2e)', () => {
     await request(server()).get(`${route}/${ownIds[0]}`).set(auth(patientBToken)).expect(404);
   });
 
+  it('returns exact stored visit lineage for same-name guests without expanding account access', async () => {
+    const own = await prisma.appointment.findFirstOrThrow({ where: { patient_id: patientAId, booked_for_name: null } });
+    const affiliation = own.doctor_clinic_affiliation_id;
+    const visitIds: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const start = new Date(Date.now() + (i + 3) * 86_400_000);
+      const slot = await prisma.appointmentSlot.create({ data: { doctor_clinic_affiliation_id: affiliation, start_at: start, end_at: new Date(start.getTime() + 1_800_000), status: 'BOOKED' } });
+      const visit = await prisma.appointment.create({ data: { slot_id: slot.id, patient_id: patientAId, doctor_clinic_affiliation_id: affiliation, status: 'CONFIRMED', booked_for_name: 'Same name', booked_for_phone: i === 0 ? '+201000000001' : '+201000000002' } });
+      visitIds.push(visit.id);
+      const rx = await prisma.prescription.create({ data: { patient_id: patientAId, doctor_id: doctorAUserId, appointment_id: visit.id, source: 'DOCTOR_ISSUED', status: 'QUALITY_CHECK_PASSED' } });
+      const lab = await prisma.labOrder.create({ data: { patient_id: patientAId, lab_branch_id: labBranchId, prescription_id: rx.id, collection_type: 'VISIT', doctor_id: doctorAUserId } });
+      const result = await request(server()).get('/v1/lab-orders/' + lab.id).set(auth(doctorAToken)).expect(200);
+      expect(result.body.data.bookedForName).toBe('Same name');
+      expect(result.body.data.originatingAppointmentId).toBe(visit.id);
+      await request(server()).get('/v1/lab-orders/' + lab.id).set(auth(patientBToken)).expect(404);
+      await request(server()).get('/v1/lab-orders/' + lab.id).set(auth(doctorBToken)).expect(404);
+    }
+    expect(new Set(visitIds).size).toBe(2);
+    const originalAffiliation = await prisma.doctorClinicAffiliation.findUniqueOrThrow({ where: { id: affiliation } });
+    const otherDoctor = await prisma.doctor.findFirstOrThrow({ where: { license_number: `LIC-B-${suffix}` } });
+    const otherAffiliation = await prisma.doctorClinicAffiliation.create({ data: { doctor_id: otherDoctor.id, clinic_branch_id: originalAffiliation.clinic_branch_id, consult_fee: '100.00', currency: 'EGP' } });
+    const otherStart = new Date(Date.now() + 6 * 86_400_000);
+    const otherSlot = await prisma.appointmentSlot.create({ data: { doctor_clinic_affiliation_id: otherAffiliation.id, start_at: otherStart, end_at: new Date(otherStart.getTime() + 1_800_000), status: 'BOOKED' } });
+    await prisma.appointment.create({ data: { slot_id: otherSlot.id, patient_id: patientAId, doctor_clinic_affiliation_id: otherAffiliation.id, status: 'CONFIRMED', booked_for_name: 'Same name', booked_for_phone: '+201000000003' } });
+    await request(server()).get('/v1/doctors/me/patients/' + patientAId + '/medical-history').set(auth(doctorAToken)).expect(200);
+    await request(server()).get('/v1/doctors/me/patients/' + patientAId + '/medical-history').set(auth(doctorBToken)).expect(404);
+  });
+
   it('requires an idempotency key on provider clinical writes', async () => {
     const response = await request(server()).post('/v1/prescriptions/provider').set(auth(doctorAToken)).send(prescriptionBody(patientAId)).expect(400);
     expect(response.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');

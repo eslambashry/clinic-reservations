@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -191,6 +193,28 @@ describe('Scheduling Availability (e2e)', () => {
         expect(numbers).toEqual(numbers.map((_, index) => index + 1));
       }
     });
+
+    it('races generation and reruns legacy slot numbering without changes', async () => {
+      const where = { doctor_clinic_affiliation_id: affiliationId };
+      await prisma.appointmentSlot.deleteMany({ where });
+      await Promise.all([generateSlots.execute(), generateSlots.execute()]);
+      const expected = await prisma.appointmentSlot.findMany({ where, orderBy: { start_at: 'asc' } });
+      expect(expected.length).toBeGreaterThan(1);
+      const perDay = new Map<string, number[]>();
+      for (const slot of expected) {
+        const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(slot.start_at);
+        perDay.set(day, [...(perDay.get(day) ?? []), slot.visit_number!]);
+      }
+      for (const ns of perDay.values()) expect(ns).toEqual(ns.map((_, i) => i + 1));
+      const old = expected.filter((_, i) => i % 2 === 0);
+      await prisma.appointmentSlot.updateMany({ where: { id: { in: old.map((x) => x.id) } }, data: { visit_number: null } });
+      const sql = readFileSync(join(__dirname, '../prisma/migrations/20261227180100_backfill_slot_visit_number/migration.sql'), 'utf8');
+      expect(await prisma.$executeRawUnsafe(sql)).toBeGreaterThanOrEqual(old.length);
+      expect(await prisma.$executeRawUnsafe(sql)).toBe(0);
+      const actual = await prisma.appointmentSlot.findMany({ where, orderBy: { start_at: 'asc' } });
+      expect(actual.map(({ id, visit_number }) => ({ id, visit_number }))).toEqual(expected.map(({ id, visit_number }) => ({ id, visit_number })));
+    });
+
 
     it('anonymous GET now returns real, UTC, OPEN-only slots — the exit criterion', async () => {
       const res = await request(app.getHttpServer())
