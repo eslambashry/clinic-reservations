@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
@@ -72,6 +73,7 @@ export class GetLabOrderUseCase {
       this.labOrders.findBrandNamesByBranchIds(this.prisma, [order.lab_branch_id]),
       this.orderPatientNames.execute(this.prisma, [order]),
     ]);
+    await assertGuestVisitCompatible(this.prisma, actor, [prescription?.appointmentId, order.appointment_id], "LabOrder", labOrderId);
     if (!patient) {
       // FK-guaranteed to exist — a miss here means data corruption, not a legitimate 404.
       throw new NotFoundError('LabOrder', labOrderId);

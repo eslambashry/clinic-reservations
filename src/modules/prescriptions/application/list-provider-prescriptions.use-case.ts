@@ -1,3 +1,4 @@
+import { legacyGuestClinician } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { PrescriptionDocumentType, PrescriptionStatus } from '@prisma/client';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
@@ -44,6 +45,7 @@ export class ListProviderPrescriptionsUseCase {
     const scope = await this.resolveDoctorScope.execute(actor);
     const limit = Math.min(input.limit ?? 20, 50);
     const params: ListProviderPrescriptionsParams = {
+      ownVisitsOnly: legacyGuestClinician(actor),
       documentType: PrescriptionDocumentType.PRESCRIPTION,
       status: input.status,
       cursor: decodeCursor(input.cursor),

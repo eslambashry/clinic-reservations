@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma, RoleContextType } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -132,6 +133,7 @@ export class CreateProviderLabOrderUseCase {
       throw new NotFoundError('Prescription', input.prescriptionId);
     }
 
+    await assertGuestVisitCompatible(this.prisma, actor, [prescription.appointmentId], "Prescription", input.prescriptionId);
     if (input.appointmentId) {
       const appointment = await this.getDoctorAppointment.execute(input.appointmentId, actor);
       if (appointment.patientId !== input.patientId) {

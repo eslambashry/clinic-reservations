@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { guestBookingsEnabled } from '../../../shared/core/auth/guest-visit-compatibility';
 import { RoleContextType } from '@prisma/client';
 import { CancelAppointmentResult, CancelAppointmentUseCase } from '../application/cancel-appointment.use-case';
 import { ConfirmAppointmentResult, ConfirmAppointmentUseCase } from '../application/confirm-appointment.use-case';
@@ -123,6 +124,9 @@ export class AppointmentsController {
   list(@Query() query: ListAppointmentsQueryDto, @CurrentUser() user: AccessTokenPayload): Promise<ListAppointmentsResult> {
     return this.listAppointments.execute(query, user);
   }
+
+  @Get('capabilities')
+  capabilities() { return { guestBookingsEnabled: guestBookingsEnabled() }; }
 
   @Get(':appointmentId')
   @ApiOperation({ summary: 'Appointment detail — patient-only in this increment (Part 35.14)' })

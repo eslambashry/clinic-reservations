@@ -17,6 +17,10 @@ class EnvironmentVariables {
   @IsOptional()
   NODE_ENV: NodeEnv = NodeEnv.Development;
 
+  @IsIn(['true', 'false'])
+  @IsOptional()
+  GUEST_BOOKINGS_ENABLED?: string;
+
   // `@Type(() => Number)` explicitly, not relying on class-transformer's
   // `enableImplicitConversion` design-type reflection: that path depends on
   // `emitDecoratorMetadata`, which `tsx`/esbuild (the dev-loop transpiler,

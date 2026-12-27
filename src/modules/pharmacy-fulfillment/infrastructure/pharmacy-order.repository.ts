@@ -31,6 +31,7 @@ export interface ListOrdersCursor {
 }
 
 export interface ListOrdersPage {
+  ownVisitsOnly?: boolean;
   cursor?: ListOrdersCursor;
   limit: number;
   sortDirection: 'asc' | 'desc';
@@ -275,6 +276,10 @@ export class PharmacyOrderRepository {
       where: {
         AND: [
           { prescription: { doctor_id: doctorUserId } },
+          ...(page.ownVisitsOnly ? [
+            { OR: [{ appointment_id: null }, { appointment: { booked_for_name: null } }] },
+            { prescription: { OR: [{ appointment_id: null }, { appointment: { booked_for_name: null } }] } },
+          ] : []),
           ...(createdByUserId ? [{ created_by_user_id: createdByUserId }] : []),
           ...(page.patientId ? [{ patient_id: page.patientId }] : []),
           ...(page.status ? [{ status: page.status }] : []),

@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { BusinessRuleError, NotFoundError } from '../../../shared/core/errors/domain-errors';
@@ -88,6 +89,7 @@ export class GetAcceptedPrescriptionForOrderUseCase {
     prescriptionId: string,
     patientId: string,
     doctorUserId: string,
+    actor: import("../../../shared/core/auth/jwt-payload.interface").AccessTokenPayload,
   ): Promise<AcceptedPrescriptionForOrder> {
     await this.prescriptions.lockForReview(tx, prescriptionId);
     const prescription = await this.prescriptions.findById(tx, prescriptionId);
@@ -100,6 +102,7 @@ export class GetAcceptedPrescriptionForOrderUseCase {
     ) {
       throw new NotFoundError('Prescription', prescriptionId);
     }
+    await assertGuestVisitCompatible(tx, actor, [prescription.appointment_id], 'Prescription', prescriptionId);
     if (prescription.status !== 'ACCEPTED') {
       throw new BusinessRuleError('PRESCRIPTION_NOT_ACCEPTED', 'يجب اعتماد الروشتة من الطبيب قبل إرسالها للصيدلية.');
     }

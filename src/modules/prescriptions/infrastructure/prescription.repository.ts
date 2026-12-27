@@ -29,6 +29,7 @@ export interface ListQueueParams {
 }
 
 export interface ListProviderPrescriptionsParams {
+  ownVisitsOnly?: boolean;
   documentType?: PrescriptionDocumentType;
   status?: PrescriptionStatus;
   cursor?: { createdAt: string; id: string };
@@ -82,6 +83,7 @@ export class PrescriptionRepository {
       where: {
         AND: [
           { doctor_id: doctorUserId },
+          ...(params.ownVisitsOnly ? [{ OR: [{ appointment_id: null }, { appointment: { booked_for_name: null } }] }] : []),
           ...(params.documentType ? [{ document_type: params.documentType }] : []),
           ...(params.createdByUserId ? [{ created_by_user_id: params.createdByUserId }] : []),
           ...(params.status ? [{ status: params.status }] : []),

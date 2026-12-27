@@ -43,13 +43,13 @@ describe('GetAcceptedPrescriptionForOrderUseCase additional branches', () => {
   ])('executeForProvider 404s for %s', async (_n, row) => {
     const { prescriptions, useCase } = setup();
     prescriptions.findById.mockResolvedValue(row);
-    await expect(useCase.executeForProvider(tx, 'rx', 'pt', 'doc')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(useCase.executeForProvider(tx, 'rx', 'pt', 'doc', { contextType: 'DOCTOR', guestVisitProtocol: 1 } as any)).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('executeForProvider requires ACCEPTED status', async () => {
     const { prescriptions, useCase } = setup();
     prescriptions.findById.mockResolvedValue({ ...ok, status: 'PENDING_DOCTOR_APPROVAL' });
-    await expect(useCase.executeForProvider(tx, 'rx', 'pt', 'doc')).rejects.toMatchObject({ code: 'PRESCRIPTION_NOT_ACCEPTED' });
+    await expect(useCase.executeForProvider(tx, 'rx', 'pt', 'doc', { contextType: 'DOCTOR', guestVisitProtocol: 1 } as any)).rejects.toMatchObject({ code: 'PRESCRIPTION_NOT_ACCEPTED' });
   });
 
   it('executeForProvider returns fulfillable items and image count', async () => {
@@ -60,7 +60,7 @@ describe('GetAcceptedPrescriptionForOrderUseCase additional branches', () => {
       { id: 'b', drug_code: null, drug_name_free_text: null, quantity: 1 },
       { id: 'c', drug_code: null, drug_name_free_text: 'n', quantity: null },
     ]);
-    const result = await useCase.executeForProvider(tx, 'rx', 'pt', 'doc');
+    const result = await useCase.executeForProvider(tx, 'rx', 'pt', 'doc', { contextType: 'DOCTOR', guestVisitProtocol: 1 } as any);
     expect(prescriptions.lockForReview).toHaveBeenCalledWith(tx, 'rx');
     expect(result).toEqual({ prescriptionId: 'rx', items: [{ id: 'a', drugCode: 'D', quantity: 1 }], imageCount: 2 });
   });

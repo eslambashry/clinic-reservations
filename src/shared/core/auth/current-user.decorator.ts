@@ -9,5 +9,5 @@ import { AccessTokenPayload } from './jwt-payload.interface';
  */
 export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): AccessTokenPayload => {
   const request = ctx.switchToHttp().getRequest<Request & { user: AccessTokenPayload }>();
-  return request.user;
+  return { ...request.user, guestVisitProtocol: request.headers?.['x-sehtin-guest-visit-protocol'] === '1' ? 1 : undefined };
 });

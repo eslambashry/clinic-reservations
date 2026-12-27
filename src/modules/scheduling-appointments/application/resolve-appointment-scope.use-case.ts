@@ -1,23 +1,26 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { RoleContextType } from '@prisma/client';
+import { legacyGuestClinician } from '../../../shared/core/auth/guest-visit-compatibility';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 
 /** The two ways a caller can legitimately reach an appointment (File 11 05.5's auth line). */
 export type AppointmentScope =
   | { kind: 'PATIENT'; patientUserId: string }
-  | { kind: 'DOCTOR' | 'CLINIC_STAFF'; doctorId: string; affiliationIds: string[] };
+  | { kind: 'DOCTOR' | 'CLINIC_STAFF'; doctorId: string; affiliationIds: string[]; guestVisitCompatible?: boolean };
 
 /** Only the fields ownership actually depends on — deliberately not the whole row. */
 export interface OwnableAppointment {
   patient_id: string;
   doctor_clinic_affiliation_id: string;
+  booked_for_name?: string | null;
 }
 
 export function isAppointmentInScope(appointment: OwnableAppointment, scope: AppointmentScope): boolean {
   return scope.kind === 'PATIENT'
     ? appointment.patient_id === scope.patientUserId
-    : scope.affiliationIds.includes(appointment.doctor_clinic_affiliation_id);
+    : scope.affiliationIds.includes(appointment.doctor_clinic_affiliation_id) &&
+      (!appointment.booked_for_name || scope.guestVisitCompatible === true);
 }
 
 /**
@@ -46,12 +49,12 @@ export class ResolveAppointmentScopeUseCase {
   async execute(actor: AccessTokenPayload): Promise<AppointmentScope> {
     if (actor.contextType === RoleContextType.DOCTOR) {
       const scope = await this.doctorScope.execute(actor);
-      return { kind: 'DOCTOR', doctorId: scope.doctorId, affiliationIds: scope.affiliationIds };
+      return { kind: 'DOCTOR', doctorId: scope.doctorId, affiliationIds: scope.affiliationIds, guestVisitCompatible: !legacyGuestClinician(actor) };
     }
 
     if (actor.contextType === RoleContextType.CLINIC_STAFF) {
       const scope = await this.doctorScope.execute(actor);
-      return { kind: 'CLINIC_STAFF', doctorId: scope.doctorId, affiliationIds: scope.affiliationIds };
+      return { kind: 'CLINIC_STAFF', doctorId: scope.doctorId, affiliationIds: scope.affiliationIds, guestVisitCompatible: !legacyGuestClinician(actor) };
     }
 
     return { kind: 'PATIENT', patientUserId: actor.sub };

@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
 import { GetActiveRoleMembershipUseCase } from '../../identity-auth/application/get-active-role-membership.use-case';
@@ -79,6 +80,7 @@ export class GetPharmacyOrderUseCase {
         : Promise.resolve(new Map<string, string>()),
       this.orderPatientNames.execute(this.prisma, [order]),
     ]);
+    await assertGuestVisitCompatible(this.prisma, actor, [prescription?.appointmentId, order.appointment_id], "PharmacyOrder", pharmacyOrderId);
     if (!patient || !prescription) {
       // Both rows are FK-guaranteed to exist by the time an order exists — a
       // miss here means data corruption, not a legitimate 404 for the caller.

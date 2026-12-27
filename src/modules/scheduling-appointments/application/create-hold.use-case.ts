@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { requireGuestBookingEnabled } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../audit/application/audit.service';
 import { GetAffiliationBillingInfoUseCase } from '../../provider-directory/application/get-affiliation-billing-info.use-case';
@@ -63,6 +64,8 @@ export class CreateHoldUseCase {
     if (input.patientId !== actor.sub) {
       throw new ForbiddenError('RESOURCE_NOT_OWNED', 'لا يمكن الحجز إلا لحسابك الشخصي.');
     }
+
+    if (input.bookedFor) requireGuestBookingEnabled();
 
     return this.prisma.$transaction(async (tx) => {
       const slot = await this.slots.findById(tx, input.slotId);

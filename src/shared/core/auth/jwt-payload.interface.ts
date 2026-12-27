@@ -23,4 +23,6 @@ export interface AccessTokenPayload {
    * without it so the client refreshes once.
    */
   sid?: string;
+  /** Request-only compatibility marker; never trusted from JWT or used as identity. */
+  guestVisitProtocol?: 1;
 }

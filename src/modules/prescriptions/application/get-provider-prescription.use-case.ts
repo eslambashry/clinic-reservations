@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { AccessTokenPayload } from '../../../shared/core/auth/jwt-payload.interface';
 import { NotFoundError } from '../../../shared/core/errors/domain-errors';
@@ -34,6 +35,7 @@ export class GetProviderPrescriptionUseCase {
     ) {
       throw new NotFoundError('Prescription', prescriptionId);
     }
+    await assertGuestVisitCompatible(this.prisma, actor, [prescription.appointment_id], "Prescription", prescriptionId);
     const [items, images] = await Promise.all([
       this.items.findByPrescriptionId(this.prisma, prescriptionId),
       this.images.findByPrescriptionId(this.prisma, prescriptionId),

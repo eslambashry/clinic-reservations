@@ -314,14 +314,26 @@ describe('Online payment of a booking (e2e)', () => {
     const [slotId, newSlotId] = [await newSlot(), await newSlot()];
     const body = { doctorClinicAffiliationId: affiliationId, slotId, patientId };
     await post('/appointments/hold', patientToken, { ...body, bookedFor: { ...bookedFor, residence: { governorate: 'DAK' } } }).expect(400);
+    const prior = process.env.GUEST_BOOKINGS_ENABLED;
+    delete process.env.GUEST_BOOKINGS_ENABLED;
+    expect((await get('/appointments/capabilities', patientToken).expect(200)).body.data.guestBookingsEnabled).toBe(false);
+    await post('/appointments/hold', patientToken, { ...body, bookedFor }).expect(422);
+    expect((await prisma.appointmentSlot.findUniqueOrThrow({ where: { id: slotId } })).status).toBe('OPEN');
+    process.env.GUEST_BOOKINGS_ENABLED = 'true';
+    expect((await get('/appointments/capabilities', patientToken).expect(200)).body.data.guestBookingsEnabled).toBe(true);
     const held = await post('/appointments/hold', patientToken, { ...body, bookedFor }).expect(201);
+    if (prior === undefined) delete process.env.GUEST_BOOKINGS_ENABLED;
+    else process.env.GUEST_BOOKINGS_ENABLED = prior;
     const holdId = held.body.data.holdId;
     const reference = await startPayment(holdId);
     settle(reference, 'PAID');
     await webhook(reference);
     const { appointmentId } = await status(holdId);
 
-    const doctorView = async (id: string) => (await get(`/doctors/me/appointments/${id}`, doctorToken).expect(200)).body.data;
+    await get(`/doctors/me/appointments/${appointmentId}`, doctorToken).expect(404);
+    const legacy = await get('/doctors/me/appointments', doctorToken).expect(200);
+    expect(legacy.body.data.items.some((row: any) => row.id === appointmentId || row.appointmentId === appointmentId)).toBe(false);
+    const doctorView = async (id: string) => (await get(`/doctors/me/appointments/${id}`, doctorToken).set('X-Sehtin-Guest-Visit-Protocol', '1').expect(200)).body.data;
     expect(await doctorView(appointmentId)).toMatchObject({ patientId, bookedFor, patientResidence: null });
     // File 12 Part 62: patient and doctor see the number of the slot; a move takes the new slot's.
     const numberOf = async (id: string) => (await prisma.appointmentSlot.findUniqueOrThrow({ where: { id } })).visit_number;
@@ -332,7 +344,8 @@ describe('Online payment of a booking (e2e)', () => {
     expect((await get(`/appointments/${appointmentId}`, patientToken).expect(200)).body.data.bookedFor).toEqual(bookedFor);
     await get(`/appointments/${appointmentId}`, otherPatientToken).expect(404);
 
-    const moved = await post(`/doctors/me/appointments/${appointmentId}/reschedule`, doctorToken, { newSlotId });
+    await post(`/doctors/me/appointments/${appointmentId}/reschedule`, doctorToken, { newSlotId }).expect(404);
+    const moved = await post(`/doctors/me/appointments/${appointmentId}/reschedule`, doctorToken, { newSlotId }).set('X-Sehtin-Guest-Visit-Protocol', '1');
     expect([200, 201]).toContain(moved.status);
     expect(moved.body.data.visitNumber).toBe(await numberOf(newSlotId));
     expect(await doctorView(moved.body.data.appointmentId)).toMatchObject({ bookedFor, visitNumber: await numberOf(newSlotId) });

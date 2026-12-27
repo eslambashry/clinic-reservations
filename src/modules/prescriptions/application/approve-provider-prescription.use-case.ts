@@ -1,3 +1,4 @@
+import { assertGuestVisitCompatible } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { RoleContextType } from '@prisma/client';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
@@ -50,6 +51,7 @@ export class ApproveProviderPrescriptionUseCase {
       if (!prescription || prescription.doctor_id !== scope.doctorUserId || prescription.status !== 'PENDING_DOCTOR_APPROVAL') {
         throw new NotFoundError('Prescription', prescriptionId);
       }
+      await assertGuestVisitCompatible(tx, actor, [prescription.appointment_id], "Prescription", prescriptionId);
 
       await this.prescriptions.approve(tx, prescriptionId, expectedVersion, {
         decidedByUserId: actor.sub,

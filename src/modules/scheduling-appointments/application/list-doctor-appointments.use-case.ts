@@ -1,3 +1,4 @@
+import { legacyGuestClinician } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { AppointmentStatus } from '@prisma/client';
 import { ResolveDoctorScopeUseCase } from '../../provider-directory/application/resolve-doctor-scope.use-case';
@@ -69,6 +70,7 @@ export class ListDoctorAppointmentsUseCase {
 
     const rows = await this.appointments.listForDoctor(this.prisma, {
       affiliationIds,
+      ownVisitsOnly: legacyGuestClinician(actor),
       status: input.status,
       from: input.from ? new Date(input.from) : undefined,
       to: input.to ? new Date(input.to) : undefined,

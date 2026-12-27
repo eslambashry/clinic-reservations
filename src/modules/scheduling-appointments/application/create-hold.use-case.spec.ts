@@ -146,6 +146,11 @@ describe('CreateHoldUseCase', () => {
   });
 
   describe('booking for someone else (File 12 Part 61)', () => {
+    const original = process.env.GUEST_BOOKINGS_ENABLED;
+    afterEach(() => {
+      if (original === undefined) delete process.env.GUEST_BOOKINGS_ENABLED;
+      else process.env.GUEST_BOOKINGS_ENABLED = original;
+    });
     const bookedFor = { fullName: 'فاطمة أحمد', phone: '+201001234567', residence: { governorate: 'DAK', city: 'ميت غمر', area: 'دنديط' } };
 
     function ready() {
@@ -157,6 +162,7 @@ describe('CreateHoldUseCase', () => {
     }
 
     it('stores the person on the hold while the account holder stays its owner', async () => {
+      process.env.GUEST_BOOKINGS_ENABLED = 'true';
       const { tx, holds, outbox, useCase } = ready();
       await useCase.execute({ ...input, bookedFor }, actor);
 
@@ -174,6 +180,14 @@ describe('CreateHoldUseCase', () => {
         }),
       );
       expect(JSON.stringify(outbox.emit.mock.calls)).not.toContain('فاطمة');
+    });
+
+    it('rejects guest booking by default before reserving a slot', async () => {
+      delete process.env.GUEST_BOOKINGS_ENABLED;
+      const { slots, holds, useCase } = ready();
+      await expect(useCase.execute({ ...input, bookedFor }, actor)).rejects.toMatchObject({ code: 'GUEST_BOOKINGS_DISABLED' });
+      expect(slots.markHeld).not.toHaveBeenCalled();
+      expect(holds.create).not.toHaveBeenCalled();
     });
 
     it('writes nothing about another person for an own booking', async () => {

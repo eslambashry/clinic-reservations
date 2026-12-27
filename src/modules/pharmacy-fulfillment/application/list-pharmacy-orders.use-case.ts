@@ -1,3 +1,4 @@
+import { legacyGuestClinician } from '../../../shared/core/auth/guest-visit-compatibility';
 import { Inject, Injectable } from '@nestjs/common';
 import { PharmacyOrder, PharmacyOrderStatus } from '@prisma/client';
 import { GetPrescriptionSummaryUseCase } from '../../prescriptions/application/get-prescription-summary.use-case';
@@ -77,7 +78,7 @@ export class ListPharmacyOrdersUseCase {
       rows = await this.pharmacyOrders.findForBranch(this.prisma, membership.contextId, page);
     } else if (actor.contextType === 'DOCTOR' || actor.contextType === 'CLINIC_STAFF') {
       const scope = await this.resolveDoctorScope.execute(actor);
-      rows = await this.pharmacyOrders.findForDoctor(this.prisma, scope.doctorUserId, input.patientId ? { ...page, patientId: input.patientId } : page, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
+      rows = await this.pharmacyOrders.findForDoctor(this.prisma, scope.doctorUserId, { ...page, patientId: input.patientId, ownVisitsOnly: legacyGuestClinician(actor) }, actor.contextType === 'CLINIC_STAFF' ? actor.sub : undefined);
     } else {
       throw new ForbiddenError('FORBIDDEN', 'صلاحيات حسابك لا تسمح بعرض طلبات الصيدلية.');
     }

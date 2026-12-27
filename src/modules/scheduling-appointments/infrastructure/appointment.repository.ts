@@ -125,6 +125,7 @@ export interface ListAppointmentsForPatientParams {
  */
 export interface ListAppointmentsForDoctorParams {
   affiliationIds: string[];
+  ownVisitsOnly?: boolean;
   status?: AppointmentStatus;
   from?: Date;
   to?: Date;
@@ -216,6 +217,7 @@ export class AppointmentRepository {
     return db.appointment.findMany({
       where: {
         doctor_clinic_affiliation_id: { in: params.affiliationIds },
+        ...(params.ownVisitsOnly && { booked_for_name: null }),
         ...(params.status && { status: params.status }),
         ...(slotStartAtFilter(params.from, params.to) && { slot: slotStartAtFilter(params.from, params.to) }),
         ...(params.cursor && {

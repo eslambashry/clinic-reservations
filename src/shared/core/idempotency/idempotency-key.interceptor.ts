@@ -24,6 +24,7 @@ const IN_PROGRESS_TTL_SECONDS = 30;
 interface IdempotencyRecord {
   status: 'IN_PROGRESS' | 'COMPLETED';
   response?: unknown;
+  guestVisitCompatible?: boolean;
 }
 
 /**
@@ -60,10 +61,16 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
 
     const redisKey = this.buildKey(request, key);
+    const clinician = request.user?.contextType === 'DOCTOR' || request.user?.contextType === 'CLINIC_STAFF';
+    const guestVisitCompatible = clinician && request.header('x-sehtin-guest-visit-protocol') === '1';
 
     return from(this.tryAcquire(redisKey)).pipe(
       switchMap((existing) => {
         if (existing?.status === 'COMPLETED') {
+          // Preserve the original idempotency key; block replay to a legacy clinician.
+          if (clinician && existing.guestVisitCompatible && !guestVisitCompatible) {
+            throw new ConflictError('CLINICIAN_UPDATE_REQUIRED', 'Update the app before accessing this visit.');
+          }
           return of(existing.response);
         }
         if (existing?.status === 'IN_PROGRESS') {
@@ -75,7 +82,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
         return next.handle().pipe(
           tap((response) => {
-            void this.complete(redisKey, response);
+            void this.complete(redisKey, response, guestVisitCompatible);
           }),
           catchError((error) => {
             void this.release(redisKey);
@@ -102,8 +109,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
     return existing ? (JSON.parse(existing) as IdempotencyRecord) : undefined;
   }
 
-  private async complete(redisKey: string, response: unknown): Promise<void> {
-    const record: IdempotencyRecord = { status: 'COMPLETED', response };
+  private async complete(redisKey: string, response: unknown, guestVisitCompatible: boolean): Promise<void> {
+    const record: IdempotencyRecord = { status: 'COMPLETED', response, ...(guestVisitCompatible && { guestVisitCompatible }) };
     await this.redis.set(redisKey, JSON.stringify(record), COMPLETED_TTL_SECONDS);
   }
 

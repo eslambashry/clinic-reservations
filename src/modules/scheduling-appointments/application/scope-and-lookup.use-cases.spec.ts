@@ -16,13 +16,13 @@ describe('ResolveAppointmentScopeUseCase', () => {
 
   it('resolves DOCTOR scope', async () => {
     await expect(uc.execute({ contextType: RoleContextType.DOCTOR, sub: 'u' } as any)).resolves.toEqual({
-      kind: 'DOCTOR', doctorId: 'd1', affiliationIds: ['a1'],
+      kind: 'DOCTOR', doctorId: 'd1', affiliationIds: ['a1'], guestVisitCompatible: false,
     });
   });
 
   it('resolves CLINIC_STAFF scope', async () => {
     await expect(uc.execute({ contextType: RoleContextType.CLINIC_STAFF, sub: 'u' } as any)).resolves.toEqual({
-      kind: 'CLINIC_STAFF', doctorId: 'd1', affiliationIds: ['a1'],
+      kind: 'CLINIC_STAFF', doctorId: 'd1', affiliationIds: ['a1'], guestVisitCompatible: false,
     });
   });
 
@@ -39,6 +39,10 @@ describe('ResolveAppointmentScopeUseCase', () => {
     expect(isAppointmentInScope(appt, { kind: 'PATIENT', patientUserId: 'p2' })).toBe(false);
     expect(isAppointmentInScope(appt, { kind: 'DOCTOR', doctorId: 'd', affiliationIds: ['a1'] })).toBe(true);
     expect(isAppointmentInScope(appt, { kind: 'CLINIC_STAFF', doctorId: 'd', affiliationIds: ['zz'] })).toBe(false);
+    const guest = { ...appt, booked_for_name: 'Guest' };
+    expect(isAppointmentInScope(guest, { kind: 'DOCTOR', doctorId: 'd', affiliationIds: ['a1'] })).toBe(false);
+    expect(isAppointmentInScope(guest, { kind: 'DOCTOR', doctorId: 'd', affiliationIds: ['a1'], guestVisitCompatible: true })).toBe(true);
+    expect(isAppointmentInScope(guest, { kind: 'PATIENT', patientUserId: 'p1' })).toBe(true);
   });
 });
 

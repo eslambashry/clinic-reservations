@@ -137,7 +137,7 @@ export class CreatePharmacyOrderUseCase {
         handoverClinicBranchId = appointment.clinicBranchId;
       }
       const prescription = providerDoctorUserId
-        ? await this.getAcceptedPrescription.executeForProvider(tx, input.prescriptionId, patientId, providerDoctorUserId)
+        ? await this.getAcceptedPrescription.executeForProvider(tx, input.prescriptionId, patientId, providerDoctorUserId, actor)
         : await this.getAcceptedPrescription.execute(tx, input.prescriptionId, patientId);
       // The prescription service holds the shared row lock until this transaction commits.
       // Checking all active rows after authorization also avoids revealing another patient's order.

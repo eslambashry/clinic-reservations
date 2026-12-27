@@ -76,7 +76,7 @@ describe('CreatePharmacyOrderUseCase', () => {
 
     const result = await useCase.executeForProvider({ ...input, patientId: 'patient-1' }, doctor);
 
-    expect(getAcceptedPrescription.executeForProvider).toHaveBeenCalledWith(tx, 'prescription-1', 'patient-1', 'doctor-user-1');
+    expect(getAcceptedPrescription.executeForProvider).toHaveBeenCalledWith(tx, 'prescription-1', 'patient-1', 'doctor-user-1', doctor);
     expect(pharmacyOrders.create).toHaveBeenCalledWith(tx, expect.objectContaining({ patientId: 'patient-1', createdByUserId: 'doctor-user-1', createdByRole: 'DOCTOR' }));
     expect(pharmacyOrderItems.createMany).toHaveBeenCalledWith(tx, 'order-1', [{ prescriptionItemId: 'item-1', quantity: 20 }]);
     expect(broadcasts.createMany).toHaveBeenCalledWith(tx, 'order-1', ['branch-1', 'branch-2']);

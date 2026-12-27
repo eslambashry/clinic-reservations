@@ -13,6 +13,11 @@ describe('CurrentUser decorator', () => {
     const factory = (Object.values(meta)[0] as any).factory;
     const user = { sub: 'u1' };
     const ctx = { switchToHttp: () => ({ getRequest: () => ({ user }) }) };
-    expect(factory(undefined, ctx)).toBe(user);
+    expect(factory(undefined, ctx)).toEqual(user);
+    const spoofed = { ...user, guestVisitProtocol: 1 };
+    const legacy = { switchToHttp: () => ({ getRequest: () => ({ user: spoofed, headers: {} }) }) };
+    expect(factory(undefined, legacy).guestVisitProtocol).toBeUndefined();
+    const current = { switchToHttp: () => ({ getRequest: () => ({ user, headers: { 'x-sehtin-guest-visit-protocol': '1' } }) }) };
+    expect(factory(undefined, current).guestVisitProtocol).toBe(1);
   });
 });
