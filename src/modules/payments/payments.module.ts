@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FinanceController } from './api/finance.controller';
+import { KashierReturnController } from './api/kashier-return.controller';
 import { MyPaymentsController } from './api/my-payments.controller';
 import { PaymobReturnController } from './api/paymob-return.controller';
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
@@ -12,6 +13,7 @@ import { CaptureOnlinePaymentUseCase } from './application/capture-online-paymen
 import { CapturePayAtClinicPaymentUseCase } from './application/capture-pay-at-clinic-payment.use-case';
 import { FindPaymentByGatewayReferenceUseCase } from './application/find-payment-by-gateway-reference.use-case';
 import { GetFinanceSummaryUseCase } from './application/get-finance-summary.use-case';
+import { GetOnlinePaymentStateUseCase } from './application/get-online-payment-state.use-case';
 import { GetProviderOutstandingBalanceUseCase } from './application/get-provider-outstanding-balance.use-case';
 import { GetWalletUseCase } from './application/get-wallet.use-case';
 import { HandleLatePaymentAfterExpiryUseCase } from './application/handle-late-payment-after-expiry.use-case';
@@ -23,7 +25,8 @@ import { ListProviderLedgerEntriesUseCase } from './application/list-provider-le
 import { ListWalletTransactionsUseCase } from './application/list-wallet-transactions.use-case';
 import { MarkOnlinePaymentFailedUseCase } from './application/mark-online-payment-failed.use-case';
 import { FAWRY_GATEWAY } from './application/ports/fawry-gateway.port';
-import { PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
+import { OnlinePaymentGateways } from './application/online-payment-gateways';
+import { KASHIER_GATEWAY, PAYMENT_GATEWAY } from './application/ports/payment-gateway.port';
 import { ProcessCancellationRefundUseCase } from './application/process-cancellation-refund.use-case';
 import { ProcessPendingRefundsUseCase } from './application/process-pending-refunds.use-case';
 import { ProcessWalletTopUpUseCase } from './application/process-wallet-top-up.use-case';
@@ -37,6 +40,7 @@ import { ReturnWithdrawalToWalletUseCase } from './application/return-withdrawal
 import { WithdrawalRequestRepository } from './infrastructure/withdrawal-request.repository';
 import { RecordProviderPayoutUseCase } from './application/record-provider-payout.use-case';
 import { FawryPaymentGatewayAdapter } from './infrastructure/fawry-payment-gateway.adapter';
+import { KashierPaymentGatewayAdapter } from './infrastructure/kashier-payment-gateway.adapter';
 import { PaymentAttemptRepository } from './infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from './infrastructure/payment-intent.repository';
 import { PaymentSplitRepository } from './infrastructure/payment-split.repository';
@@ -82,12 +86,16 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
  * handles `FAWRY` only. `PaymobReturnController` serves the static page
  * Paymob redirects the patient to after paying (never a confirmation).
  * Exported the same way `PAYMENT_GATEWAY` already was, for the same callers.
+ *
+ * File 12 Part 58: `KASHIER_GATEWAY` is a second `PaymentGatewayPort`. Both are
+ * always bound; `OnlinePaymentGateways` picks one for new attempts
+ * (`ONLINE_PAYMENT_PROVIDER`) and routes existing ones to their own.
  */
 @Module({
   imports: [AuditModule, IdentityAuthModule],
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // controllers: [WalletController, FinanceController, ProviderPayoutsController],
-  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController, MyPaymentsController],
+  controllers: [WalletController, FinanceController, WithdrawalsController, PaymobReturnController, KashierReturnController, MyPaymentsController],
   providers: [
     PaymentIntentRepository,
     PaymentAttemptRepository,
@@ -97,6 +105,8 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     WalletRepository,
     WalletTransactionRepository,
     { provide: PAYMENT_GATEWAY, useClass: PaymobPaymentGatewayAdapter },
+    { provide: KASHIER_GATEWAY, useClass: KashierPaymentGatewayAdapter },
+    OnlinePaymentGateways,
     { provide: FAWRY_GATEWAY, useClass: FawryPaymentGatewayAdapter },
     CapturePayAtClinicPaymentUseCase,
     ProcessCancellationRefundUseCase,
@@ -109,6 +119,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     ProcessWalletTopUpUseCase,
     CancelOnlinePaymentIntentUseCase,
     FindStalePendingOnlinePaymentsUseCase,
+    GetOnlinePaymentStateUseCase,
     ExpireStaleWalletTopUpUseCase,
     InitiateWalletTopUpUseCase,
     GetWalletUseCase,
@@ -129,6 +140,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     RefundProcessingJob,
   ],
   exports: [
+    OnlinePaymentGateways,
     PAYMENT_GATEWAY,
     FAWRY_GATEWAY,
     CapturePayAtClinicPaymentUseCase,
@@ -142,6 +154,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     ProcessWalletTopUpUseCase,
     CancelOnlinePaymentIntentUseCase,
     FindStalePendingOnlinePaymentsUseCase,
+    GetOnlinePaymentStateUseCase,
     ExpireStaleWalletTopUpUseCase,
     RequestServiceFeeRefundUseCase,
   ],

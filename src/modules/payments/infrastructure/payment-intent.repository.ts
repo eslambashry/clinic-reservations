@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PayableType, PaymentIntent, PaymentMethod, Prisma } from '@prisma/client';
+import { PayableType, PaymentIntent, PaymentIntentStatus, PaymentMethod, Prisma } from '@prisma/client';
 
 export interface NewPaymentIntent {
   payerUserId: string;
@@ -100,6 +100,11 @@ export class PaymentIntentRepository {
     return db.paymentIntent.findUnique({ where: { id } });
   }
 
+  /** The method of the latest attempt. Leaves `version` alone: it is not a state change. */
+  async updateMethod(db: Prisma.TransactionClient, id: string, method: PaymentMethod): Promise<void> {
+    await db.paymentIntent.updateMany({ where: { id, status: 'CREATED' }, data: { method } });
+  }
+
   /** Version-guarded `CREATED→CAPTURED`; `false` means a concurrent writer already moved this intent. */
   async markCaptured(db: Prisma.TransactionClient, id: string, currentVersion: number): Promise<boolean> {
     const result = await db.paymentIntent.updateMany({
@@ -161,24 +166,24 @@ export class PaymentIntentRepository {
   }
 
   /**
-   * Reconciliation/cleanup finder: online Paymob (`CARD`, `MOBILE_WALLET` — File 12 Part 57) intents still `CREATED`, older than `olderThan`
-   * (and newer than `newerThan` when given), with their latest attempt. `requireInitiatedAttempt`
-   * limits it to intents that still have an unresolved (INITIATED) attempt.
+   * Reconciliation/cleanup finder: online (`CARD`, `MOBILE_WALLET` — File 12 Part 57) intents in one of `statuses`, older than `olderThan`
+   * (and newer than `newerThan` when given), newest first, with every unresolved (`INITIATED`) attempt.
+   * `requireInitiatedAttempt` leaves out intents that have none.
    */
   findStalePendingOnline(
     db: Prisma.TransactionClient,
-    params: { payableTypes: PayableType[]; olderThan: Date; newerThan?: Date; requireInitiatedAttempt: boolean; limit: number },
+    params: { payableTypes: PayableType[]; statuses: PaymentIntentStatus[]; olderThan: Date; newerThan?: Date; requireInitiatedAttempt: boolean; limit: number },
   ) {
     return db.paymentIntent.findMany({
       where: {
-        status: 'CREATED',
+        status: { in: params.statuses },
         method: { in: ['CARD', 'MOBILE_WALLET'] },
         payable_type: { in: params.payableTypes },
         created_at: { lt: params.olderThan, ...(params.newerThan ? { gte: params.newerThan } : {}) },
         ...(params.requireInitiatedAttempt ? { payment_attempts: { some: { status: 'INITIATED' } } } : {}),
       },
-      include: { payment_attempts: { orderBy: { created_at: 'desc' }, take: 1 } },
-      orderBy: { created_at: 'asc' },
+      include: { payment_attempts: { where: { status: 'INITIATED' }, orderBy: { created_at: 'desc' } } },
+      orderBy: { created_at: 'desc' },
       take: params.limit,
     });
   }

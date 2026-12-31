@@ -144,6 +144,7 @@ export const AR_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   PAYMENT_INTENT_STATE_CHANGED: 'تم تعديل عملية الدفع من جهة أخرى. حدِّث الصفحة ثم أعد المحاولة.',
   PAYMENT_CAPTURE_FAILED: 'تعذّر تحصيل الدفعة. أعد المحاولة.',
   PAYMENT_INTENT_NOT_RETRYABLE: 'لا يمكن إعادة محاولة هذه الدفعة.',
+  PAYMENT_ALREADY_RECEIVED: 'وصلت دفعتك لهذا الحجز بالفعل. راجع مواعيدك قبل الدفع مرة أخرى.',
   PAYMENT_GATEWAY_NOT_CONFIGURED: 'بوابة الدفع الإلكتروني غير مُهيّأة حاليًا. تواصل مع الدعم.',
   WALLET_INFO_REQUIRED: 'اختر مزوّد المحفظة وأدخل رقم الهاتف المرتبط بها.',
   WEBHOOK_PAYLOAD_INVALID: 'تعذّر معالجة إشعار الدفع الوارد من بوابة الدفع.',

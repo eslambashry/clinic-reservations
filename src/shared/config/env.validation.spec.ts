@@ -81,4 +81,32 @@ describe('validateEnv release configuration', () => {
     }
   });
 
+
+  describe('Kashier (File 12 Part 58)', () => {
+    const kashier = {
+      ONLINE_PAYMENT_PROVIDER: 'kashier',
+      KASHIER_MERCHANT_ID: 'MID-1-1',
+      KASHIER_API_KEY: 'key',
+      KASHIER_SECRET_KEY: 'secret',
+      KASHIER_CALLBACK_BASE_URL: 'https://api.example.test',
+    };
+
+    it('needs nothing while Paymob is the gateway', () => {
+      expect(() => validateEnv({ ...baseConfig, NODE_ENV: 'development', ONLINE_PAYMENT_PROVIDER: '', KASHIER_MODE: '' })).not.toThrow();
+    });
+
+    it.each(['KASHIER_MERCHANT_ID', 'KASHIER_API_KEY', 'KASHIER_SECRET_KEY', 'KASHIER_CALLBACK_BASE_URL'])('refuses to boot without %s once selected', (name) => {
+      expect(() => validateEnv({ ...baseConfig, NODE_ENV: 'development', ...kashier, [name]: '' })).toThrow(`${name} is required`);
+    });
+
+    it.each(['http://api.example.test', 'https://api.example.test/v1', 'nonsense'])('rejects %s as the callback origin', (url) => {
+      expect(() => validateEnv({ ...baseConfig, NODE_ENV: 'development', ...kashier, KASHIER_CALLBACK_BASE_URL: url })).toThrow('must be an HTTPS origin');
+    });
+
+    it('makes production name the mode, so it never falls back to test cards silently', () => {
+      const production = { ...releaseConfig, ...smsMisrConfig, ...kashier };
+      expect(() => validateEnv(production)).toThrow('KASHIER_MODE must be set explicitly');
+      expect(validateEnv({ ...production, KASHIER_MODE: 'live' }).KASHIER_MODE).toBe('live');
+    });
+  });
 });

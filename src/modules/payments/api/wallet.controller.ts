@@ -44,7 +44,7 @@ export class WalletController {
   @Post('top-up')
   @HttpCode(200)
   @UseInterceptors(IdempotencyInterceptor)
-  @ApiOperation({ summary: 'Initiate a card top-up — returns a Paymob iframe URL; balance only increases once the webhook confirms capture' })
+  @ApiOperation({ summary: 'Initiate a card top-up — returns a hosted payment page URL; balance only increases once the webhook confirms capture' })
   topUp(@Body() dto: TopUpWalletDto, @CurrentUser() user: AccessTokenPayload): Promise<InitiateWalletTopUpResult> {
     return this.initiateTopUp.execute({ userId: user.sub, amount: dto.amount, customer: dto.customer });
   }

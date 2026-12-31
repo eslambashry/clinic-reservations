@@ -262,6 +262,15 @@ describe('PaymentAttemptRepository', () => {
     expect(db.paymentAttempt.findFirst).toHaveBeenLastCalledWith({ where: { payment_intent_id: 'i' }, orderBy: { created_at: 'desc' } });
   });
 
+  it('markFailed never overwrites an attempt that collected the money', async () => {
+    const mdb: any = { paymentAttempt: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) } };
+    await repo.markFailed(mdb, 'a', 'DECLINED');
+    expect(mdb.paymentAttempt.updateMany).toHaveBeenCalledWith({
+      where: { id: 'a', status: { not: 'SUCCEEDED' } },
+      data: { status: 'FAILED', failure_code: 'DECLINED' },
+    });
+  });
+
   it('updateStatus with and without extra fields', async () => {
     await expect(repo.updateStatus(db, 'a', 'FAILED' as any, { failureCode: 'F', metadata: { m: 1 } })).resolves.toBeUndefined();
     expect(db.paymentAttempt.update).toHaveBeenCalledWith({ where: { id: 'a' }, data: { status: 'FAILED', failure_code: 'F', metadata: { m: 1 } } });

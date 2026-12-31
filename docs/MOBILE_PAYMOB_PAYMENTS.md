@@ -12,6 +12,8 @@
 | After paying | No way to know which appointment to check | The response now has **`appointmentId`** to poll |
 | Page after paying | Paymob's own result page | MedSuper page at **`/v1/payments/paymob/return`** that the app detects |
 
+> **2026-12-23 (File 12 Part 58):** the server can use **Kashier** instead of Paymob. The API is the same and the app needs no change: `redirectUrl` then opens Kashier's page, which ends on the same `/v1/payments/paymob/return`. For a mobile wallet, the patient enters the wallet number again on Kashier's page. Don't allow-list Paymob's domain in the WebView, and never edit or log `redirectUrl`.
+
 Card and wallet now work the same way: open `redirectUrl`, wait for the return page, then poll the appointment.
 
 **Unchanged:**

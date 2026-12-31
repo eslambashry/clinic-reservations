@@ -2250,6 +2250,86 @@ is the URL to set as each integration's **Transaction response callback**.
   - Transaction processed callback = `https://<api-host>/v1/webhooks/payments/paymob`
   - Transaction response callback = `https://<api-host>/v1/payments/paymob/return`
 
+---
+
+## PART 58 — Kashier as a Second Online Gateway (2026-12-23)
+
+**Decision (user, 2026-12-23).** Add **Kashier**. It sits alongside Paymob for
+`CARD` and `MOBILE_WALLET` instead of replacing it: `ONLINE_PAYMENT_PROVIDER`
+picks the gateway for new payments and defaults to `paymob`, so nothing changes
+until it's set to `kashier`. The user chose Kashier for new payments once the
+checks at the end of this part pass; Paymob stays the default until then.
+`FAWRY` is unaffected.
+
+**Status.** Built from Kashier's published docs and covered by unit tests,
+including their signature example. **Sandbox, 2026-12-24:** a 12.00 EGP test card
+payment was made, read back by the order lookup as `PAID` with its transaction id and
+amount, and refunded; repeating the refund sent nothing. The webhook, a declined card,
+a mobile wallet and a booking from the app have not been run yet.
+
+**Selection and routing.**
+- `KashierPaymentGatewayAdapter` is a second `PaymentGatewayPort`, bound to
+  `KASHIER_GATEWAY`. Both adapters are always bound. Callers go through
+  `OnlinePaymentGateways`, never the tokens directly.
+- Each attempt is stamped with its gateway (`PaymentAttempt.metadata.gateway`)
+  before the gateway is called. Reconciliation asks that gateway, not the
+  active one. An attempt with no stamp predates this part and is Paymob's.
+- Both webhooks stay open whichever gateway is active, so a switch doesn't
+  strand payments in progress. Keep both sets of credentials for at least a day
+  after switching.
+
+**Payment session.** One `POST /v3/payment/sessions` per attempt, with the
+attempt UUID as `order`, `maxFailureAttempts: 1`, and `expireAt` set to the hold's
+deadline. The patient pays on Kashier's hosted page.
+- `sessionUrl` goes to the client untouched. Its fragment is the session's
+  client secret, so it is never stored or logged.
+- For `MOBILE_WALLET` the patient types the wallet number again on Kashier's
+  page, because a session has no field for it.
+
+**Webhook.** `POST /v1/webhooks/payments/kashier`, signed in the
+`x-kashier-signature` header (HMAC-SHA256 with the Payment API Key).
+- The payload lists its own signed keys, so we also require that list to cover
+  every field we act on and to contain only plain key names. Otherwise the
+  signed redirect query, which the payer can see, could be replayed as a webhook.
+- `event` is the operation, not the outcome. Only `pay` with `SUCCESS` or
+  `FAILURE` is acted on; refunds, voids and `PENDING` are acknowledged and ignored.
+- The idempotency key is `kashier:<transactionId>:<status>` (`ParsedWebhookEvent.idempotencyKey`). The plain transaction id is what is saved on
+  the attempt, shown to admins and refunded.
+- Amounts are in major units and converted to cents before the usual check
+  against the intent.
+
+**Refunds (2026-12-24, with Part 59).** `ProcessPendingRefundsUseCase` sends each refund to the gateway stamped
+on the paid attempt, whichever gateway is active. `PUT /v3/orders/{orderId}` on the `fep` host, Kashier's own order id.
+- Kashier documents no idempotency key, so `refund()` reads the order first. An earlier successful refund or void
+  counts as done and is never repeated; a partial one needs a person.
+- `PENDING` is not success, because it can still end in `FAILURE`. The row stays open and the next run reads the order again.
+- A completed refund answers `response.status: REFUNDED` (seen in the sandbox), not the documented `SUCCESS`. Both are accepted.
+- Kashier pays refunds from the available balance, not the pending one, so early refunds can be refused until money settles.
+- `GET /v1/finance/refunds` returns `gateway` (`paymob`, `kashier` or `fawry`), so Ops know which dashboard to use.
+
+**Return page.** `GET /v1/payments/kashier/return` redirects to
+`/v1/payments/paymob/return?success=true|false`. App builds already released
+close their WebView only on that path, so they work without an update. It is not
+a confirmation.
+
+**Config.** `KASHIER_MODE`, `KASHIER_MERCHANT_ID`, `KASHIER_API_KEY`,
+`KASHIER_SECRET_KEY`, `KASHIER_CALLBACK_BASE_URL`, on both the API and the worker.
+With `kashier` selected, a missing value stops the boot, and production must also
+set `KASHIER_MODE` explicitly.
+
+**Before switching it on.**
+1. Pay by card and by wallet in test mode, successfully and declined. Check that
+   one decline really ends the session (`maxFailureAttempts: 1`).
+2. Give the secret key "Payment sessions: Write" and "Transactions: Read" (the
+   latter for the order lookup reconciliation uses), plus "Transactions: Write"
+   for refunds.
+3. Check that a webhook and the order lookup report the same transaction id.
+4. Refund a wallet payment (card done 2026-12-24). Wallet refunds aren't documented separately.
+5. IP allow-list: the dashboard says a key with no addresses accepts calls from
+   anywhere, while the docs say to add at least one. An allow-list takes only exact
+   public IPv4 addresses, so using one needs a fixed outbound IP, which Cloud Run
+   doesn't have by default.
+
 ## 2026-10-03 current-source addendum — approved privacy and employee boundaries
 
 This dated addendum supersedes historical open decisions or global-queue assumptions on these two boundaries. Canonical current evidence is `clinic-reservations/docs/V1_LAUNCH_READINESS.md`; earlier phase readiness scores and cloud counts remain dated history.
@@ -2300,3 +2380,28 @@ The canceller's authorization scope decides, not the `reason` sent in the reques
 **Admin visibility (2026-12-23, later the same day).** A new withdrawal request notifies every admin (`NewWithdrawalRequestForAdmin`, no payout account in the event). `GET /v1/finance/refunds` (ADMIN) lists the refunds a gateway keeps refusing. No refund is ever `FAILED`, because retries do not stop, so the list selects `attempts > 0` on open rows; `PROCESSING` rows with `attempts = 0` stay out. There is no retry or mark-as-refunded action: Ops refunds on the Paymob dashboard and the next run completes the row. The Fawry adapter does not check for an earlier refund; that must be added before `FAWRY` is enabled.
 
 **Before go-live.** Run one card refund and one mobile-wallet refund in Paymob test mode and check the response fields the adapter reads. Neither was possible from the development machine.
+
+## Part 60 — 2026-12-25 addendum — Pre-launch audit of booking and online payment
+
+Fixes found while reviewing the live release (`e1ee4b7`). No migration. Every API change is additive, so installed builds keep working. Deploy the worker, then the API, then an app build that uses it: an older worker would mark the new event names `SKIPPED`.
+
+**Hold payment status.** `GET /v1/appointments/{holdId}/payments` answers `PENDING`, `FAILED` (declined, the hold can be paid again), `EXPIRED`, `CONFIRMED`, `REFUND_PENDING` or `REFUNDED`, for the hold's own patient. `POST …/payments/check` returns the same after asking the gateway about an attempt with no outcome. Before this the app could only poll the appointment and read every other result as 404. The gateway's return page is never proof of payment.
+
+**Money that was taken always ends as a booking or a refund.**
+- Reconciliation also checks appointment intents that are no longer `CREATED`. A card hold lasts 5 minutes, so the sweep had usually cancelled the intent before the first check, and a payment whose webhook was lost was never found. These are checked on every run for 2 hours, then hourly for 48 hours. All unresolved attempts are checked, not only the latest.
+- A retry first asks the gateway about the earlier session. If it was paid, the retry is refused with 409 `PAYMENT_ALREADY_RECEIVED` and the first payment is processed.
+- If two sessions are paid anyway, the second is logged as an error and audited (`payments.payment_attempt.duplicate_payment_detected`). It is **not** refunded automatically: `refunds` allows one refund per intent. Open owner decision.
+- A failure that arrives late never overwrites a successful attempt.
+- Switching method on a retry updates the intent's `method`.
+
+**Who is told.** A booking confirmed by webhook, which is every booking from the app, now notifies the doctor and the branch's assistants. It did not before. When the clinic moves an appointment the patient is told (`AppointmentRescheduledForPatient`), and the doctor is told if an assistant moved it (`AppointmentRescheduledByStaffForDoctor`). Use a new event name when adding a notification to an existing event: registering a handler re-queues old `SKIPPED` rows with that name.
+
+**Refund on the appointment.** `payment.refundStatus` (`PENDING` or `COMPLETED`) and `payment.refundAmount` are present on the patient's appointment once a refund was requested.
+
+**Rate limit.** `trust proxy` is `TRUST_PROXY_HOPS = 1`, for Cloud Run without a load balancer. Before this `req.ip` was the proxy's address, so callers shared one limit. Raise it by one for each proxy added in front (a load balancer, a CDN). A value that is too high lets a client choose its own address.
+
+**Return page.** Two fixed Arabic pages under the صحتين بلس brand. Only an explicit `false` selects "payment not completed".
+
+**Evidence.** `test/online-payment.e2e-spec.ts` runs these flows over HTTP on a real Postgres with a stand-in gateway. Nothing in this part was run against Kashier.
+
+**Open.** Refund of a duplicate payment. Clinic staff can still book into or move to a slot that has already ended. Assistants are not told when the doctor cancels.

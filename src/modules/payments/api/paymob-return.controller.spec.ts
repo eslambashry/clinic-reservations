@@ -14,7 +14,7 @@ describe('PaymobReturnController', () => {
   it('serves a static, uncached Arabic HTML page with a locked-down CSP', () => {
     const res = fakeResponse();
 
-    new PaymobReturnController().returnPage(res as any);
+    new PaymobReturnController().returnPage('true', res as any);
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.type).toHaveBeenCalledWith('html');
@@ -26,16 +26,36 @@ describe('PaymobReturnController', () => {
     );
     const html = res.send.mock.calls[0][0] as string;
     expect(html).toContain('dir="rtl"');
-    expect(html).toContain('ارجع إلى تطبيق MedSuper');
+    expect(html).toContain('ارجع إلى تطبيق صحتين بلس');
   });
 
   it('never claims the payment succeeded — the webhook is the only confirmation', () => {
     const res = fakeResponse();
 
-    new PaymobReturnController().returnPage(res as any);
+    new PaymobReturnController().returnPage('true', res as any);
 
     const html = res.send.mock.calls[0][0] as string;
     expect(html).not.toMatch(/تم الدفع بنجاح|تم تأكيد الحجز/);
     expect(html).toContain('جارٍ تأكيد الدفع');
+  });
+
+  it('says the payment did not complete on success=false, without any claim about money', () => {
+    const res = fakeResponse();
+
+    new PaymobReturnController().returnPage('false', res as any);
+
+    const html = res.send.mock.calls[0][0] as string;
+    expect(html).toContain('لم تكتمل عملية الدفع');
+    expect(html).not.toContain('جارٍ تأكيد الدفع');
+  });
+
+  it.each([undefined, '<script>alert(1)</script>', ['false', 'x']])('falls back to the neutral page and never echoes the query (%p)', (success) => {
+    const res = fakeResponse();
+
+    new PaymobReturnController().returnPage(success, res as any);
+
+    const html = res.send.mock.calls[0][0] as string;
+    expect(html).toContain('جارٍ تأكيد الدفع');
+    expect(html).not.toContain('<script');
   });
 });

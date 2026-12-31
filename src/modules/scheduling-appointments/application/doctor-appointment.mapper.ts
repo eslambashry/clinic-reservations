@@ -18,6 +18,14 @@ export interface DoctorAppointmentPayment {
   currency: string;
   /** Service fee the patient paid (decimal string). */
   serviceFee: string;
+  /**
+   * Present once a refund of the fee was requested (the clinic cancelled):
+   * `PENDING` until the gateway settles it. The patient sees it on the
+   * cancelled appointment itself, not only in their payments (File 12 Part 60).
+   */
+  refundStatus?: 'PENDING' | 'COMPLETED';
+  /** What goes back, from the refund itself: not always the whole fee on older payments. Present with `refundStatus`. */
+  refundAmount?: string;
   // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا
   // fullAmount: string; paidAmount: string; remainingBalance: string; refundedAmount?: string; cancellationFee?: string;
 }
@@ -84,8 +92,17 @@ interface AppointmentPaymentSource {
 export function toAppointmentPayment(appointment: AppointmentPaymentSource): DoctorAppointmentPayment | null {
   const intent = appointment.payment_intent;
   if (!intent) return null;
-  // Fee-only flow: the only money in the app is the service fee; consult fee / remaining balance / refunds are not exposed.
-  return { method: intent.method, currency: intent.currency, serviceFee: intent.amount.toFixed(2) };
+  // Fee-only flow: the only money in the app is the service fee; consult fee / remaining balance are not exposed.
+  const refunds = intent.refunds ?? [];
+  return {
+    method: intent.method,
+    currency: intent.currency,
+    serviceFee: intent.amount.toFixed(2),
+    ...(refunds.length > 0 && {
+      refundStatus: refunds.every((refund) => refund.status === 'COMPLETED') ? ('COMPLETED' as const) : ('PENDING' as const),
+      refundAmount: (refunds.reduce((cents, refund) => cents + Math.round(Number(refund.amount.toFixed(2)) * 100), 0) / 100).toFixed(2),
+    }),
+  };
 }
 
 // DISABLED TEMPORARILY: هذه الميزة ملغاة بشكل مؤقت حاليا

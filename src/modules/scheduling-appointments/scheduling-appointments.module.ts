@@ -18,6 +18,7 @@ import { ExpireWaitingVisitsUseCase } from './application/expire-waiting-visits.
 import { GenerateSlotsUseCase } from './application/generate-slots.use-case';
 import { GetAppointmentUseCase } from './application/get-appointment.use-case';
 import { GetDoctorAppointmentUseCase } from './application/get-doctor-appointment.use-case';
+import { GetHoldPaymentStatusUseCase } from './application/get-hold-payment-status.use-case';
 import { GetDoctorSlotsUseCase } from './application/get-doctor-slots.use-case';
 import { InitiateOnlineAppointmentPaymentUseCase } from './application/initiate-online-appointment-payment.use-case';
 import { ListDoctorAppointmentsUseCase } from './application/list-doctor-appointments.use-case';
@@ -106,6 +107,7 @@ import { IdentityAuthModule } from '../identity-auth/identity-auth.module';
     ExpireWaitingVisitsUseCase,
     ResolveAppointmentPaymentAmountUseCase,
     InitiateOnlineAppointmentPaymentUseCase,
+    GetHoldPaymentStatusUseCase,
     ProcessPaymentWebhookUseCase,
     AssertPatientInDoctorScopeUseCase,
     GetPharmacyHandoverAppointmentUseCase,

@@ -6,8 +6,9 @@ describe('AppointmentsController', () => {
   const uc = {
     createHold: mk(), confirm: mk(), cancel: mk(), reschedule: mk(), list: mk(), get: mk(), pay: mk(),
   };
+  const payment = { execute: jest.fn().mockResolvedValue('status'), check: jest.fn().mockResolvedValue('checked') };
   const controller = new AppointmentsController(
-    uc.createHold as any, uc.confirm as any, uc.cancel as any, uc.reschedule as any, uc.list as any, uc.get as any, uc.pay as any,
+    uc.createHold as any, uc.confirm as any, uc.cancel as any, uc.reschedule as any, uc.list as any, uc.get as any, uc.pay as any, payment as any,
   );
 
   it('hold delegates to CreateHoldUseCase', async () => {
@@ -26,6 +27,13 @@ describe('AppointmentsController', () => {
     const dto = {} as any;
     await expect(controller.payForHold('h1', dto, user)).resolves.toBe('result');
     expect(uc.pay.execute).toHaveBeenCalledWith('h1', dto, user);
+  });
+
+  it('payment status and check delegate with holdId', async () => {
+    await expect(controller.holdPaymentStatus('h1', user)).resolves.toBe('status');
+    expect(payment.execute).toHaveBeenCalledWith('h1', user);
+    await expect(controller.checkHoldPayment('h1', user)).resolves.toBe('checked');
+    expect(payment.check).toHaveBeenCalledWith('h1', user);
   });
 
   it('cancel delegates', async () => {

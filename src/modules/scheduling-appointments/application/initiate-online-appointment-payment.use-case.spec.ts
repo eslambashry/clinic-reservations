@@ -23,6 +23,8 @@ describe('InitiateOnlineAppointmentPaymentUseCase', () => {
     const initiatePayment = { prepare: jest.fn(), callGateway: jest.fn(), completeSuccess: jest.fn(), completeFailure: jest.fn() };
     const audit = { record: jest.fn() };
     const outbox = { emit: jest.fn() };
+    const paymentState = { execute: jest.fn().mockResolvedValue(null) };
+    const reconcile = { reconcileAttempts: jest.fn() };
     const serviceFeeReader = { get: jest.fn().mockResolvedValue({ amount: '15.00', currency: 'EGP' }) };
     const useCase = new InitiateOnlineAppointmentPaymentUseCase(
       prisma as any,
@@ -33,8 +35,10 @@ describe('InitiateOnlineAppointmentPaymentUseCase', () => {
       audit as any,
       outbox as any,
       serviceFeeReader as any,
+      paymentState as any,
+      reconcile as any,
     );
-    return { tx, prisma, holds, slots, affiliationBilling, initiatePayment, audit, outbox, serviceFeeReader, useCase };
+    return { paymentState, reconcile, tx, prisma, holds, slots, affiliationBilling, initiatePayment, audit, outbox, serviceFeeReader, useCase };
   }
 
   describe('service fee amount', () => {
@@ -274,6 +278,54 @@ describe('InitiateOnlineAppointmentPaymentUseCase', () => {
 
     expect(initiatePayment.prepare).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ existingPaymentIntentId: 'intent-1' }));
     expect(holds.linkOnlinePayment).not.toHaveBeenCalled();
+  });
+
+  describe('retry after an earlier session (File 12 Part 60)', () => {
+    const unresolved = [{ id: 'attempt-0', gatewayReference: 'attempt-0', gateway: 'kashier' }];
+    const state = { paymentIntentId: 'intent-1', payableId: 'appointment-1', intentStatus: 'CREATED', latestAttemptStatus: 'INITIATED', unresolvedAttempts: unresolved };
+
+    function arrange(outcome: string | null, holdOver: any = {}) {
+      const s = setup();
+      s.holds.findById.mockResolvedValue({ ...activeHold, payment_intent_id: 'intent-1', ...holdOver });
+      s.slots.findById.mockResolvedValue(slot);
+      s.affiliationBilling.execute.mockResolvedValue(billing);
+      s.paymentState.execute.mockResolvedValue(state);
+      s.reconcile.reconcileAttempts.mockResolvedValue(outcome);
+      s.initiatePayment.prepare.mockResolvedValue({ paymentIntentId: 'intent-1', payableId: 'appointment-1', paymentAttemptId: 'attempt-1', method: 'CARD', gatewayInput: { amount: '15.00', currency: 'EGP' } });
+      s.initiatePayment.callGateway.mockResolvedValue({ metadata: {}, redirectUrl: 'https://pay' });
+      return s;
+    }
+    const pay = (s: ReturnType<typeof arrange>) => s.useCase.execute('hold-1', { method: 'CARD', customer, billingData }, actor);
+
+    it('opens no second session when the gateway says the first one was paid', async () => {
+      const s = arrange('PAID');
+
+      await expect(pay(s)).rejects.toMatchObject({ code: 'PAYMENT_ALREADY_RECEIVED', httpStatus: 409, details: { appointmentId: 'appointment-1' } });
+
+      expect(s.reconcile.reconcileAttempts).toHaveBeenCalledWith('intent-1', unresolved);
+      expect(s.initiatePayment.prepare).not.toHaveBeenCalled();
+      expect(s.initiatePayment.callGateway).not.toHaveBeenCalled();
+    });
+
+    it('says the same, not HOLD_EXPIRED, when the booking was already confirmed', async () => {
+      const s = arrange(null, { status: 'CONVERTED' });
+
+      await expect(pay(s)).rejects.toMatchObject({ code: 'PAYMENT_ALREADY_RECEIVED' });
+      expect(s.reconcile.reconcileAttempts).not.toHaveBeenCalled();
+    });
+
+    it.each(['FAILED', 'PENDING', 'NOT_FOUND', 'ERROR'])('lets the patient pay again when the check answers %s', async (outcome) => {
+      const s = arrange(outcome);
+
+      await expect(pay(s)).resolves.toMatchObject({ redirectUrl: 'https://pay' });
+    });
+
+    it("never checks another patient's payment", async () => {
+      const s = arrange('PAID', { patient_id: 'someone-else' });
+
+      await expect(pay(s)).rejects.toBeInstanceOf(NotFoundError);
+      expect(s.paymentState.execute).not.toHaveBeenCalled();
+    });
   });
 
   it('rolls back (via the prepare transaction throwing) and reports HOLD_EXPIRED when linking loses a race against the expiry sweep — never calling the gateway', async () => {

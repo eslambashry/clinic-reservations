@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { OnlinePaymentGateways } from './online-payment-gateways';
 import { ListFailingRefundsUseCase } from './list-failing-refunds.use-case';
 
 const NOW = new Date('2026-12-23T12:00:00Z');
@@ -29,7 +30,8 @@ function row(overrides: Record<string, unknown> = {}, intent: Record<string, unk
 
 function setup(rows: unknown[], totalCount = rows.length) {
   const refunds = { listFailing: jest.fn().mockResolvedValue(rows), countFailing: jest.fn().mockResolvedValue(totalCount) };
-  return { refunds, useCase: new ListFailingRefundsUseCase({} as any, refunds as any) };
+  const gateways = new OnlinePaymentGateways({} as any, {} as any, {} as any);
+  return { refunds, useCase: new ListFailingRefundsUseCase({} as any, refunds as any, gateways) };
 }
 
 describe('ListFailingRefundsUseCase', () => {
@@ -44,6 +46,7 @@ describe('ListFailingRefundsUseCase', () => {
           amount: '12.00',
           currency: 'EGP',
           method: 'CARD',
+          gateway: 'paymob',
           reason: 'DOCTOR_CANCELLED',
           attempts: 1,
           needsManualRefund: false,
@@ -73,10 +76,16 @@ describe('ListFailingRefundsUseCase', () => {
     expect(items[0]).toMatchObject({ gatewayTransactionId: null, gatewayReference: 'attempt-9', nextAttemptAt: null });
   });
 
+  it('names Kashier for a payment that was made there', async () => {
+    const attempts = [{ id: 'a', gateway_reference: 'ref-1', gateway_transaction_id: 'TX-1', metadata: { gateway: 'kashier' } }];
+    const { items } = await setup([row({}, { payment_attempts: attempts })]).useCase.execute(10, NOW);
+    expect(items[0]).toMatchObject({ gateway: 'kashier', gatewayTransactionId: 'TX-1' });
+  });
+
   it('shows the Fawry number for Fawry payments and never our own id', async () => {
     const attempt = { id: 'a', gateway_reference: 'ours', gateway_transaction_id: null, metadata: { referenceCode: '998877' } };
     const fawry = await setup([row({}, { method: 'FAWRY', payment_attempts: [attempt] })]).useCase.execute(10, NOW);
-    expect(fawry.items[0].gatewayReference).toBe('998877');
+    expect(fawry.items[0]).toMatchObject({ gateway: 'fawry', gatewayReference: '998877' });
     const none = await setup([row({}, { method: 'FAWRY', payment_attempts: [] })]).useCase.execute(10, NOW);
     expect(none.items[0].gatewayReference).toBeNull();
   });

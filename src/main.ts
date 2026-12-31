@@ -2,15 +2,19 @@ import 'reflect-metadata';
 import { json } from 'express';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
-import { MEDIA_CONSTANTS } from './shared/config/constants';
+import { MEDIA_CONSTANTS, TRUST_PROXY_HOPS } from './shared/config/constants';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
   const logger = app.get(Logger);
   app.useLogger(logger);
+
+  // `req.ip` must be the client, not Cloud Run: the rate limits are keyed by it.
+  app.set('trust proxy', TRUST_PROXY_HOPS);
 
   // Express defaults the JSON body-parser limit to 100kb — far too small for
   // `SubmitProviderRegistrationDto.photo_data_uri` (a base64 `data:` URI,

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { ConflictError } from '../../../shared/core/errors/domain-errors';
 import { OutboxService } from '../../../shared/core/outbox/outbox.service';
 import { PaymentAttemptRepository } from '../infrastructure/payment-attempt.repository';
 import { PaymentIntentRepository } from '../infrastructure/payment-intent.repository';
@@ -43,7 +44,12 @@ export class HandleLatePaymentAfterExpiryUseCase {
 
     const captured = await this.paymentIntents.markCapturedLate(tx, intent.id, intent.version);
     if (!captured) {
-      return;
+      // The sweep (or another delivery) moved the intent after the read above.
+      // Returning would commit the delivery as processed and keep the money, so
+      // roll back: the gateway's redelivery or reconciliation runs it again.
+      throw new ConflictError('PAYMENT_INTENT_STATE_CHANGED', 'تم تعديل عملية الدفع من جهة أخرى. حدّث الصفحة ثم أعد المحاولة.', {
+        paymentIntentId: intent.id,
+      });
     }
     await this.paymentAttempts.markSucceeded(tx, input.paidAttempt.id, input.paidAttempt.gatewayTransactionId);
 
